@@ -1,0 +1,360 @@
+rand combRecursive seed 0
+randn combRecursive seed 0
+rand combRecursive seed 1
+randn combRecursive seed 1
+rand combRecursive seed 2
+randn combRecursive seed 2
+rand combRecursive seed 3
+randn combRecursive seed 3
+rand combRecursive seed 5
+randn combRecursive seed 5
+rand combRecursive seed 7
+randn combRecursive seed 7
+rand combRecursive seed 10
+randn combRecursive seed 10
+rand combRecursive seed 42
+randn combRecursive seed 42
+rand combRecursive seed 100
+randn combRecursive seed 100
+rand combRecursive seed 123
+randn combRecursive seed 123
+rand combRecursive seed 1234
+randn combRecursive seed 1234
+rand combRecursive seed 2020
+randn combRecursive seed 2020
+rand combRecursive seed 2021
+randn combRecursive seed 2021
+rand combRecursive seed 2022
+randn combRecursive seed 2022
+rand combRecursive seed 2023
+randn combRecursive seed 2023
+rand combRecursive seed 2024
+randn combRecursive seed 2024
+rand combRecursive seed 2025
+randn combRecursive seed 2025
+rand combRecursive seed 2026
+randn combRecursive seed 2026
+rand multFibonacci seed 0
+randn multFibonacci seed 0
+rand multFibonacci seed 1
+randn multFibonacci seed 1
+rand multFibonacci seed 2
+randn multFibonacci seed 2
+rand multFibonacci seed 3
+randn multFibonacci seed 3
+rand multFibonacci seed 5
+randn multFibonacci seed 5
+rand multFibonacci seed 7
+randn multFibonacci seed 7
+rand multFibonacci seed 10
+randn multFibonacci seed 10
+rand multFibonacci seed 42
+randn multFibonacci seed 42
+rand multFibonacci seed 100
+randn multFibonacci seed 100
+rand multFibonacci seed 123
+randn multFibonacci seed 123
+rand multFibonacci seed 1234
+randn multFibonacci seed 1234
+rand multFibonacci seed 2020
+randn multFibonacci seed 2020
+rand multFibonacci seed 2021
+randn multFibonacci seed 2021
+rand multFibonacci seed 2022
+randn multFibonacci seed 2022
+rand multFibonacci seed 2023
+randn multFibonacci seed 2023
+rand multFibonacci seed 2024
+randn multFibonacci seed 2024
+rand multFibonacci seed 2025
+randn multFibonacci seed 2025
+rand multFibonacci seed 2026
+randn multFibonacci seed 2026
+rand philox seed 0
+randn philox seed 0
+rand philox seed 1
+randn philox seed 1
+rand philox seed 2
+randn philox seed 2
+rand philox seed 3
+randn philox seed 3
+rand philox seed 5
+randn philox seed 5
+rand philox seed 7
+randn philox seed 7
+rand philox seed 10
+randn philox seed 10
+rand philox seed 42
+randn philox seed 42
+rand philox seed 100
+randn philox seed 100
+rand philox seed 123
+randn philox seed 123
+rand philox seed 1234
+randn philox seed 1234
+rand philox seed 2020
+randn philox seed 2020
+rand philox seed 2021
+randn philox seed 2021
+rand philox seed 2022
+randn philox seed 2022
+rand philox seed 2023
+randn philox seed 2023
+rand philox seed 2024
+randn philox seed 2024
+rand philox seed 2025
+randn philox seed 2025
+rand philox seed 2026
+randn philox seed 2026
+rand threefry seed 0
+randn threefry seed 0
+rand threefry seed 1
+randn threefry seed 1
+rand threefry seed 2
+randn threefry seed 2
+rand threefry seed 3
+randn threefry seed 3
+rand threefry seed 5
+randn threefry seed 5
+rand threefry seed 7
+randn threefry seed 7
+rand threefry seed 10
+randn threefry seed 10
+rand threefry seed 42
+randn threefry seed 42
+rand threefry seed 100
+randn threefry seed 100
+rand threefry seed 123
+randn threefry seed 123
+rand threefry seed 1234
+randn threefry seed 1234
+rand threefry seed 2020
+randn threefry seed 2020
+rand threefry seed 2021
+randn threefry seed 2021
+rand threefry seed 2022
+randn threefry seed 2022
+rand threefry seed 2023
+randn threefry seed 2023
+rand threefry seed 2024
+randn threefry seed 2024
+rand threefry seed 2025
+randn threefry seed 2025
+rand threefry seed 2026
+randn threefry seed 2026
+rand v5uniform seed 0
+randn v5uniform seed 0
+rand v5uniform seed 1
+randn v5uniform seed 1
+rand v5uniform seed 2
+randn v5uniform seed 2
+rand v5uniform seed 3
+randn v5uniform seed 3
+rand v5uniform seed 5
+randn v5uniform seed 5
+rand v5uniform seed 7
+randn v5uniform seed 7
+rand v5uniform seed 10
+randn v5uniform seed 10
+rand v5uniform seed 42
+randn v5uniform seed 42
+rand v5uniform seed 100
+randn v5uniform seed 100
+rand v5uniform seed 123
+randn v5uniform seed 123
+rand v5uniform seed 1234
+randn v5uniform seed 1234
+rand v5uniform seed 2020
+randn v5uniform seed 2020
+rand v5uniform seed 2021
+randn v5uniform seed 2021
+rand v5uniform seed 2022
+randn v5uniform seed 2022
+rand v5uniform seed 2023
+randn v5uniform seed 2023
+rand v5uniform seed 2024
+randn v5uniform seed 2024
+rand v5uniform seed 2025
+randn v5uniform seed 2025
+rand v5uniform seed 2026
+randn v5uniform seed 2026
+rand v5normal seed 0
+randn v5normal seed 0
+rand v5normal seed 1
+randn v5normal seed 1
+rand v5normal seed 2
+randn v5normal seed 2
+rand v5normal seed 3
+randn v5normal seed 3
+rand v5normal seed 5
+randn v5normal seed 5
+rand v5normal seed 7
+randn v5normal seed 7
+rand v5normal seed 10
+randn v5normal seed 10
+rand v5normal seed 42
+randn v5normal seed 42
+rand v5normal seed 100
+randn v5normal seed 100
+rand v5normal seed 123
+randn v5normal seed 123
+rand v5normal seed 1234
+randn v5normal seed 1234
+rand v5normal seed 2020
+randn v5normal seed 2020
+rand v5normal seed 2021
+randn v5normal seed 2021
+rand v5normal seed 2022
+randn v5normal seed 2022
+rand v5normal seed 2023
+randn v5normal seed 2023
+rand v5normal seed 2024
+randn v5normal seed 2024
+rand v5normal seed 2025
+randn v5normal seed 2025
+rand v5normal seed 2026
+randn v5normal seed 2026
+rand v4 seed 0
+randn v4 seed 0
+rand v4 seed 1
+randn v4 seed 1
+rand v4 seed 2
+randn v4 seed 2
+rand v4 seed 3
+randn v4 seed 3
+rand v4 seed 5
+randn v4 seed 5
+rand v4 seed 7
+randn v4 seed 7
+rand v4 seed 10
+randn v4 seed 10
+rand v4 seed 42
+randn v4 seed 42
+rand v4 seed 100
+randn v4 seed 100
+rand v4 seed 123
+randn v4 seed 123
+rand v4 seed 1234
+randn v4 seed 1234
+rand v4 seed 2020
+randn v4 seed 2020
+rand v4 seed 2021
+randn v4 seed 2021
+rand v4 seed 2022
+randn v4 seed 2022
+rand v4 seed 2023
+randn v4 seed 2023
+rand v4 seed 2024
+randn v4 seed 2024
+rand v4 seed 2025
+randn v4 seed 2025
+rand v4 seed 2026
+randn v4 seed 2026
+rand simdTwister seed 0
+randn simdTwister seed 0
+rand simdTwister seed 1
+randn simdTwister seed 1
+rand simdTwister seed 2
+randn simdTwister seed 2
+rand simdTwister seed 3
+randn simdTwister seed 3
+rand simdTwister seed 5
+randn simdTwister seed 5
+rand simdTwister seed 7
+randn simdTwister seed 7
+rand simdTwister seed 10
+randn simdTwister seed 10
+rand simdTwister seed 42
+randn simdTwister seed 42
+rand simdTwister seed 100
+randn simdTwister seed 100
+rand simdTwister seed 123
+randn simdTwister seed 123
+rand simdTwister seed 1234
+randn simdTwister seed 1234
+rand simdTwister seed 2020
+randn simdTwister seed 2020
+rand simdTwister seed 2021
+randn simdTwister seed 2021
+rand simdTwister seed 2022
+randn simdTwister seed 2022
+rand simdTwister seed 2023
+randn simdTwister seed 2023
+rand simdTwister seed 2024
+randn simdTwister seed 2024
+rand simdTwister seed 2025
+randn simdTwister seed 2025
+rand simdTwister seed 2026
+randn simdTwister seed 2026
+rand('twister',0)
+randn('state',0)
+rand('state',0)
+randn('seed',0)
+rand('twister',1)
+randn('state',1)
+rand('state',1)
+randn('seed',1)
+rand('twister',2)
+randn('state',2)
+rand('state',2)
+randn('seed',2)
+rand('twister',3)
+randn('state',3)
+rand('state',3)
+randn('seed',3)
+rand('twister',5)
+randn('state',5)
+rand('state',5)
+randn('seed',5)
+rand('twister',7)
+randn('state',7)
+rand('state',7)
+randn('seed',7)
+rand('twister',10)
+randn('state',10)
+rand('state',10)
+randn('seed',10)
+rand('twister',42)
+randn('state',42)
+rand('state',42)
+randn('seed',42)
+rand('twister',100)
+randn('state',100)
+rand('state',100)
+randn('seed',100)
+rand('twister',123)
+randn('state',123)
+rand('state',123)
+randn('seed',123)
+rand('twister',1234)
+randn('state',1234)
+rand('state',1234)
+randn('seed',1234)
+rand('twister',2020)
+randn('state',2020)
+rand('state',2020)
+randn('seed',2020)
+rand('twister',2021)
+randn('state',2021)
+rand('state',2021)
+randn('seed',2021)
+rand('twister',2022)
+randn('state',2022)
+rand('state',2022)
+randn('seed',2022)
+rand('twister',2023)
+randn('state',2023)
+rand('state',2023)
+randn('seed',2023)
+rand('twister',2024)
+randn('state',2024)
+rand('state',2024)
+randn('seed',2024)
+rand('twister',2025)
+randn('state',2025)
+rand('state',2025)
+randn('seed',2025)
+rand('twister',2026)
+randn('state',2026)
+rand('state',2026)
+randn('seed',2026)

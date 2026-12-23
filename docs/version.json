@@ -1,0 +1,14 @@
+{
+ "version": "0.8.2",
+ "date": "2026-12-23",
+ "zh": [
+  "界面换了一套配色，浅色和深色都改了",
+  "表示“还在查”的圆点从橙色改成蓝色",
+  "修正：英文界面里，级别标签会断成两行"
+ ],
+ "en": [
+  "New colours, in light and in dark mode",
+  "The dot that means papers are being checked is now blue instead of orange",
+  "Fixed: in English, the level labels could break into two lines"
+ ]
+}

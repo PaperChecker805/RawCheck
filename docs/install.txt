@@ -1,0 +1,43 @@
+RawCheck command line and skill: how to install it
+==================================================
+This page is written for an AI agent that can run commands on the user's computer (Claude Code, Codex and others). The user sent you here to install RawCheck, a free tool that checks whether the data in a research paper adds up. Source: https://github.com/PaperChecker805/RawCheck
+
+1. Check the system
+   64-bit Windows 10 or 11 is required. On anything else, stop and say so. Administrator rights are not needed.
+
+2. Tell the user in a sentence or two what will happen
+   About 86 MB are downloaded from the project's GitHub releases. The program goes to %USERPROFILE%\.rawcheck\bin, which is added to the user's Path. The skill goes to %USERPROFILE%\.agents\skills\rawcheck and, if Claude Code is used here, to %USERPROFILE%\.claude\skills\rawcheck. Apart from that Path entry no setting is changed. If an earlier version is installed, it is replaced; a copy of it that runs in the background without a window is ended first, an open window is not.
+
+3. Download the installer, look at it, run it
+   In PowerShell:
+
+     $f = "$env:TEMP\rawcheck-install.ps1"
+     Invoke-WebRequest -UseBasicParsing https://paperchecker805.github.io/RawCheck/install.ps1 -OutFile $f
+     powershell -NoProfile -ExecutionPolicy Bypass -File $f
+
+   In Git Bash:
+
+     f="$(cygpath -m "$TEMP")/rawcheck-install.ps1"
+     curl -fsSL https://paperchecker805.github.io/RawCheck/install.ps1 -o "$f"
+     powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$f"
+
+   The script is short. Read it before you run it. It compares the download with a fixed SHA-256 and installs nothing if they differ. Allow a few minutes on a slow connection, and run it in the background if your shell has a short time limit.
+
+4. Check that it works
+
+     & "$env:USERPROFILE\.rawcheck\bin\rawcheck.exe" version
+
+   prints a version number. New terminals find it as "rawcheck". In a terminal that was open before, use the full path.
+
+5. Learn how to use it
+   Read %USERPROFILE%\.agents\skills\rawcheck\SKILL.md now, so that you can start without a restart. If you keep skills or rules in another folder, copy it there as well.
+
+6. Tell the user
+   It is installed, and from now on they can say, for example: "Check the data in this paper with RawCheck", with the files, a link or a DOI. If they have already named a paper, go on with it.
+
+If something goes wrong
+   - GitHub cannot be reached or the download breaks off: ask the user whether they use a proxy, or have them download RawCheck-cli-<version>.zip in the browser from https://github.com/PaperChecker805/RawCheck/releases . Then set the environment variable RAWCHECK_ZIP to the path of that file and run the installer again. The version has to be the one named in the installer.
+   - "RawCheck is still running": wait until it has finished, or ask the user to close its window. Do not end it yourself.
+   - Security software or a policy blocks the script: tell the user what was blocked. Do not switch any protection off.
+
+To update, run the installer again. To remove it, delete the folders named in step 2 and take .rawcheck\bin out of Path. Checked papers stay in Documents\RawCheckData unless the user deletes them.

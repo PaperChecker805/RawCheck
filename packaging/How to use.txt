@@ -1,0 +1,37 @@
+RawCheck · Paper data checker
+
+[Getting started]
+1. Double-click "RawCheck.exe". The first start is a little slow.
+2. Click "Settings" at the bottom left and choose who checks:
+   - Claude Code or Codex on this computer: install it and sign in yourself first.
+   - An API key: Claude, OpenAI, DeepSeek, Qwen, Kimi, GLM and others work, as long as the model can call tools.
+3. Click "Add paper" and enter a DOI, link or title; the article, supplement and source data are found for you. Or drop in your own files. For papers behind a subscription, click "Open the page to download the article", sign in to your library in the window that opens and download there; the file is added by itself.
+4. The AI reads the paper and checks the data. Findings and evidence appear on the right; you confirm or rule out each one with the two buttons under its title. Click a title to close or open it.
+5. Use the box at the bottom to ask more, e.g. "Check Fig. 3d again".
+6. "Export list" turns the findings into files for other people: web page, PDF, Excel sheet, and scripts they can run themselves.
+
+[Checking a list]
+1. Click "Add a list" and drop in a reference list or paste it. Exports from Zotero, EndNote, CNKI, Web of Science and PubMed work, and so do references in Excel, Word and PDF files, or plain DOIs.
+2. Choose how to check. For long lists, screening first and sending only the unusual papers to the AI uses the fewest tokens.
+3. It finds open articles, supplements and source data by itself. Papers behind a subscription are still checked when they have a supplement or data, and marked "No article". Click "One by one" in the overview, sign in to your library and download each article; it is added by itself and the check goes on.
+4. "Overview" shows progress, papers with findings, statistics (by institution, funder, journal and more) and where reports stand. A full report is made when the list is done.
+   It goes on when you close the window. The icon next to the clock has an orange dot while papers are being checked. Click it to open the window, right-click to pause or quit. If you do not see it, click the small arrow next to the clock.
+
+[Reporting]
+1. Review the findings first. Only findings you have confirmed go into a letter.
+2. Open "Report". The gold part shows which funders the paper names. Compare it with the acknowledgements, and write only to funders the paper names.
+3. Choose recipients and have the letters written. Edit them as you like, tick that you have checked the original files, then prepare the attachments.
+4. Open the email draft or the web form and send it yourself. RawCheck never sends anything.
+5. Click "I have sent it" and it keeps the date and reminds you to follow up.
+6. "Reporting channels" holds 820 contacts of funders, universities, institutes, journals and publishers, collected on 2026-12-22. They change, so look at the official page before you send.
+7. If one is missing, tell the AI there, e.g. "Add the integrity office of ETH Zurich". It looks on the official site, adds the entry and marks it as not checked yet.
+8. The contacts are a plain text file, "Reporting channels.txt" in the RawCheckData folder. You or any AI can edit it; changes work as soon as the file is saved and are kept when you update.
+
+[Good to know]
+- The program is in Chinese on a Chinese Windows and in English on any other. You can fix the language under Settings, "Language".
+- Everything is stored in the RawCheckData folder next to the exe. When you share the program, send only the exe.
+- Text, table excerpts and page images of the paper are sent to the AI service you choose. For unpublished or under-review manuscripts, first make sure you may share them.
+- Authors, journals and DOIs are looked up in two public databases, OpenAlex and Crossref; no key is needed. If many references lack a DOI, enter a contact address for Crossref under "Settings, Batches and downloads" to make it 3 times faster; the address is sent to Crossref with each request. Keys for OpenAlex and Crossref Plus also go there and are stored encrypted on your computer.
+- It says "data anomaly", not "proven fraud". Before you report anything, open the original files and check every point yourself.
+- The exe has no digital signature, so Windows may say "unknown publisher". Click "More info", then "Run anyway".
+- Needs 64-bit Windows 10 or 11.

@@ -1,0 +1,72 @@
+"""English for everything the program itself says. The page and the program share one table, web/en.txt: one line per sentence, "Chinese => English", with {} for the parts that change."""
+import os, re
+Z = re.compile('[一-鿿]'); EN = [False]; _E = {}; _P = []; _C = {}
+def load(path):
+    _E.clear(); _P.clear(); _C.clear()
+    for l in open(path, encoding='utf-8') if os.path.exists(path) else ():
+        l = l.rstrip('\r\n')
+        if ' => ' not in l or l.startswith('#'): continue
+        for x, y in forms(*(q.replace('\\n', '\n') for q in l.split(' => ', 1))):
+            if '{}' not in x: _E.setdefault(x, y); continue
+            L = x.split('{}'); _P.append((max(L, key=len), re.compile(''.join(re.escape(q) + ('' if n == len(L) - 1 else r'(.*)' if n == len(L) - 2 and not L[-1] else r'([^。；：\n]*?[。：]?)') for n, q in enumerate(L)) + r'\Z', re.S), y, sum(map(len, L))))
+    _P.sort(key=lambda p: -p[3])
+def forms(a, b):
+    """The sentence as given, and without a comma in front or a stop behind: sentences are taken apart at those."""
+    a, b = a.strip(' \n'), b.strip('\n'); yield a, b
+    c, d = a, b
+    if c[:1] in '，；：' and d.lstrip()[:1] in ',;:': c, d = c[1:], d.lstrip()[1:].lstrip(); yield c, d
+    if len(c) > 1 and c[-1] in '。；：，' and d.rstrip()[-1:] in '.;:,': yield c[:-1], d.rstrip()[:-1]
+def put(b, G):
+    G = [(_tr(g) or g) if g else '' for g in G]; n = [-1]
+    def f(m):
+        if m[1]: return G[int(m[1]) - 1]
+        n[0] += 1; return G[n[0]]
+    return re.sub(r'\{(\d*)\}', f, b)
+STOPS = (('\n', '\n'), ('。', '. '), ('；', '; '), ('：', ': '), ('，', ', '), ('、', ', '), ('  ', '  '))
+def _tr(s, deep=0):
+    """English, or None if some part of it is not in the table."""
+    if not Z.search(s): return s
+    k = s.strip()
+    if k in _C: return _C[k]
+    r = _E.get(k)
+    if r is None:
+        part = None; _C[k] = None                                                       # (a sentence inside itself is not tried again)
+        for lit, p, b, _ in _P:
+            if lit in k and (m := p.match(k)):
+                x = put(b, m.groups()); full = not Z.search(x); part = x if part is None or full and Z.search(part) else part
+                if full and not any(g and re.search('[，；。]', g) for g in m.groups()): r = x; break          # otherwise taking it apart may read better
+        if r is None and deep < 40: x = _parts(k, deep); r = x if x and not Z.search(x) else part or x
+    if len(_C) > 20000: _C.clear()
+    _C[k] = r; return r
+def _parts(k, deep):
+    dirty = None
+    for d, e in STOPS:
+        i = k.find(d)
+        while 0 <= i < len(k) - len(d):
+            a = _tr(k[:i], deep + 1) if k[:i].strip() else ''; b = None if a is None else _tr(k[i + len(d):], deep + 1)
+            if b is not None:
+                a = a.rstrip(); x = (a.rstrip('.') if d == '。' else a) + (e if a or d == '\n' else '') + b.lstrip(' ')
+                if not Z.search(x): return x
+                dirty = dirty or x
+            i = k.find(d, i + 1)
+    m = re.fullmatch(r'(.+)（([^（）]+)）(.*)', k, re.S); a = m and [_tr(x, deep + 1) if x else '' for x in m.groups()]
+    if a and None not in a: return f'{a[0]} ({a[1]}){a[2]}'
+    z = {'。': '.', '；': ';', '：': ':', '，': ','}.get(k[-1]); q = _tr(k[:-1], deep + 1) if z and len(k) > 1 else None
+    return q.rstrip('.') + z if q else dirty
+def to_en(s): return s if not isinstance(s, str) or not Z.search(s) else (lambda r: s if r is None else r if Z.search(r) else r.replace('、', ', '))(_tr(s))
+def T(s): return to_en(s) if EN[0] else s
+def evidence(e):
+    """One piece of evidence for display in English."""
+    if EN[0]: e = dict(e, loc=to_en(e.get('loc') or ''), title=to_en(e.get('title') or ''), text=to_en(e.get('text') or ''), **({'plots': [dict(p, name=to_en(p.get('name') or '')) for p in e['plots']]} if e.get('plots') else {}))
+    return e
+def page(h): return re.sub(r'>([^<>]*[一-鿿][^<>]*)<', lambda m: '>' + to_en(m[1]) + '<', h) if EN[0] else h      # the text of a report page
+SUP = str.maketrans('-0123456789', '⁻⁰¹²³⁴⁵⁶⁷⁸⁹')
+def luck(p):
+    """p: log10 of the probability that a match is chance. In words, with the lottery (1 in 17,721,088) for scale."""
+    p = float(p); p = 0 if p != p else round(max(p, -300)); k = int(-p / 7.2485); x = f'碰巧对上的概率约 10{str(p).translate(SUP)}'
+    return f'几乎不可能是巧合（{x}，比连中 {k} 次双色球一等奖还难）' if k > 1 else f'几乎不可能是巧合（{x}）' if p <= -7 else f'不像是巧合（{x}）' if p <= -3 else f'有可能是巧合（{x}）'
+def match(where, stream, first, step, ordered, n, r, slope):
+    """What it means that a column follows a stream of random numbers, for readers who do not know statistics."""
+    return f'{where}：这些数可以看成“一条平滑的曲线，加上上下的小抖动”。减掉曲线，剩下的抖动和 {stream} 的随机数{"一模一样" if float(r) >= .99995 else "几乎一样"}：从第 {first} 个数开始，{n} 个都对得上，每个数都乘了 {float(slope):.4g}（相似度 {float(r):.5f}，1 就是完全一样{f"，每 {step} 个取 1 个" if int(step) > 1 else ""}{"，两边都先从小到大排好再比" if ordered else ""}）。'
+OLD = re.compile(r'(\S+（.*?）第 \d+–\d+ 行.*?)，去掉平缓的走势后，等于 (.+?) 的第 (\d+) 个数起(?:、每 (\d+) 个取 1 个)?(（两边都排序后比较）)?，共 (\d+) 个数，相关系数 ([\d.]+)，系数 (-?[\d.e+-]+?)。')
+def reword(s): return OLD.sub(lambda m: match(m[1], m[2], m[3], m[4] or 1, m[5], m[6], m[7], m[8]), re.sub(r'碰巧这样的(?:次数|概率)约 10 的 (-?\d+) 次方', lambda m: luck(int(m[1])), s))      # results saved by earlier versions

@@ -1,0 +1,7 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>RawCheck · 论文数据核查工作台</title><link rel="icon" href="/web/icon.png"><link rel="stylesheet" href="/web/style.css"></head><body>
+<aside id="rail"><header><h1><img src="/web/icon.png" alt=""><span>RawCheck<small>论文数据核查工作台</small></span></h1><div class="two"><button class="main" id="add">加论文</button><button id="addb">加一批</button></div><div class="two" id="bat" hidden><select id="bsel" aria-label="看哪一批"></select><button id="ov">总览</button></div><div id="tabs" role="tablist"></div></header><div id="list"></div><footer><div class="row"><span id="who"></span><button class="bare" id="set">设置</button></div><div class="row"><button class="bare" id="pause"></button><button class="bare" id="con">举报渠道</button><button class="bare" id="exp">导出清单</button></div></footer></aside>
+<main id="mid"><header id="head" hidden></header><div id="log" tabindex="0"></div><form id="ask" hidden><textarea id="q" aria-label="问 AI" placeholder="问它，或让它再查一处，例如“再查一下图 3d”"></textarea><button class="main">发送</button></form></main>
+<section id="out"><nav id="nav"></nav><div id="body" tabindex="0"></div></section>
+<section id="over" tabindex="0" hidden></section>
+<dialog id="dlg"></dialog><div id="toast" role="status" hidden></div>
+<script>window.T='%TOKEN%';window.LANG='%LANG%'</script><script src="/web/lang.js"></script><script src="/web/chart.js"></script><script src="/web/app.js"></script><script src="/web/batch.js"></script></body></html>

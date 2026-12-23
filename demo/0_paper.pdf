@@ -1,0 +1,43 @@
+%PDF-1.4
+1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj
+2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj
+3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Contents 4 0 R/Resources<</Font<</F 5 0 R/B 6 0 R/I 7 0 R>>>>>>endobj
+4 0 obj<</Length 1926>>stream
+BT /B 17 Tf 56 730 Td (Response of eight example samples) Tj ET
+BT /I 10 Tf 56 716 Td (An example for trying RawCheck. The samples, the numbers and the experiment do not exist. The text is written) Tj ET
+BT /I 10 Tf 56 702 Td (the way a paper would put it and is meant to be checked against the data files next to it.) Tj ET
+BT /B 12 Tf 56 674 Td (Methods) Tj ET
+BT /F 10.5 Tf 56 658 Td (All values are direct readings of one instrument, given as recorded. No data were simulated, scaled, smoothed or) Tj ET
+BT /F 10.5 Tf 56 642 Td (filled in. Samples A to D were prepared and measured separately. Repeats are independent measurements on) Tj ET
+BT /F 10.5 Tf 56 626 Td (different days.) Tj ET
+BT /B 12 Tf 56 598 Td (Figure captions) Tj ET
+BT /F 10.5 Tf 56 582 Td (Fig. 1. Response of sample 1, measured at 60 positions \(1_seeded_numpy.csv\).) Tj ET
+BT /F 10.5 Tf 56 566 Td (Fig. 2. Response of sample 2, measured at 60 positions \(2_seeded_excel.csv\).) Tj ET
+BT /F 10.5 Tf 56 550 Td (Fig. 3. Samples A and B, prepared separately, 60 readings each \(3_copied.csv\).) Tj ET
+BT /F 10.5 Tf 56 534 Td (Fig. 4. Samples C and D, prepared separately, 60 readings each, same units \(4_scaled.csv\).) Tj ET
+BT /F 10.5 Tf 56 518 Td (Fig. 5. Twelve groups with five independent repeats each \(5_replicates.csv\).) Tj ET
+BT /F 10.5 Tf 56 502 Td (Fig. 6. 120 independent readings of the display \(6_typed.csv\).) Tj ET
+BT /F 10.5 Tf 56 486 Td (Fig. 7. Response of one sample, recorded at 700 points \(7_figure.pdf\).) Tj ET
+BT /F 10.5 Tf 56 470 Td (Fig. 8. Two runs on the same sample, 60 readings each \(8_clean.csv\).) Tj ET
+BT /B 12 Tf 56 442 Td (Conclusions) Tj ET
+BT /F 10.5 Tf 56 426 Td (Samples 1 and 2 show stable responses with small random noise. Sample D responds more strongly than sample C.) Tj ET
+BT /F 10.5 Tf 56 410 Td (The five repeats agree well in all twelve groups, which shows that the method is reproducible.) Tj ET
+
+endstreamendobj
+5 0 obj<</Type/Font/Subtype/Type1/BaseFont/Helvetica/Encoding/WinAnsiEncoding>>endobj
+6 0 obj<</Type/Font/Subtype/Type1/BaseFont/Helvetica-Bold/Encoding/WinAnsiEncoding>>endobj
+7 0 obj<</Type/Font/Subtype/Type1/BaseFont/Helvetica-Oblique/Encoding/WinAnsiEncoding>>endobj
+xref
+0 8
+0000000000 65535 f 
+0000000009 00000 n 
+0000000052 00000 n 
+0000000101 00000 n 
+0000000226 00000 n 
+0000002199 00000 n 
+0000002285 00000 n 
+0000002376 00000 n 
+trailer<</Size 8/Root 1 0 R>>
+startxref
+2470
+%%EOF

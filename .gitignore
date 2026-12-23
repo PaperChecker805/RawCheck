@@ -1,0 +1,24 @@
+# Only what is listed here is kept in git. Papers, findings, keys and programs that were built stay out by default.
+/*
+!/.gitignore
+!/.gitattributes
+!/README.md
+!/README.en.md
+!/LICENSE.md
+!/CHANGELOG.md
+!/demo/
+!/requirements.txt
+!/rawcheck/
+!/skills/
+!/website/
+!/docs/
+!/packaging/
+
+__pycache__/
+*.pyc
+*.db
+*.db-*
+*.log
+# made on first use
+/rawcheck/engine/tables/cache_*
+/rawcheck/engine/tables/randn_seeds_*
