@@ -113,7 +113,7 @@ def copies(cols, K=8):
             out.append(finding('复制', lev, '同一条曲线里，一段数据被反复使用' if times > 2 else '同一条曲线里，有两段完全相同', A, f'{where(A, p, p + m)} = {where(A, q, q + m)}', f'连续 {m} 个数逐个相同，间隔 {lag} 行' + (f'，相当于同一段 {lag} 个数重复了约 {times} 遍' if times > 2 else '') + f'。{"整列都是这样，也可能是仿真或理想的周期信号。" if whole else "真实测量里的噪声不会这样重复。"}{more}', [series(A, max(0, min(p, q) - 30), min(len(A.v), max(p, q) + m + 30))], m, 'marks', marks=[[int(A.rows[p]), int(A.rows[p + min(m, lag) - 1])], [int(A.rows[q]), int(A.rows[min(len(A.rows), q + min(m, lag)) - 1])]]))
         elif (f1, s1) == (f2, s2):
             if MODEL.search(A.name) and MODEL.search(B.name): continue
-            fit = any(PEAKS.search(k.name) or MODEL.search(k.name) for k in (A, B)); out.append(finding('复制', '弱' if fit else '强' if m >= 15 and ev > 12 and (A.name or B.name) else '中', '两列里有一整段完全相同', A, f'{where(A, p, p + m)} = {where(B, q, q + m)}', f'连续 {m} 个数逐个相同' + (f'，但错开了 {abs(p - q)} 行' if p != q else '') + (f'；两列合计有 {tot} 个数相同' if tot > m else '') + f'。{both(A, B)}{"像是谱峰拟合的分量，没有峰的地方本来就相等。" if fit else ""}{more}', [series(A, max(0, p - 30), min(len(A.v), p + m + 30)), series(B, max(0, q - 30), min(len(B.v), q + m + 30))], m, 'align' if p != q else 'overlay', shift=int(q - p)))
+            fit = any(PEAKS.search(k.name) or MODEL.search(k.name) for k in (A, B)); out.append(finding('复制', '弱' if fit else '强' if m >= 15 and ev > 12 and (A.name or B.name) else '中', '两列里有一整段完全相同', A, f'{where(A, p, p + m)} = {where(B, q, q + m)}', f'连续 {m} 个数逐个相同' + (f'，但错开了 {abs(p - q)} 行' if p != q else '') + (f'；两列合计有 {tot} 个数相同' if tot > m else '') + f'。{both(A, B)}{"像是谱峰拟合的分量，没有峰的地方本来就相等。" if fit else ""}{more}', [series(A, max(0, p - 30), min(len(A.v), p + m + 30)), series(B, max(0, q - 30), min(len(B.v), q + m + 30))], m, 'align' if p != q else 'overlay', shift=int(B.rows[q]) - int(A.rows[p])))
         elif cover < .9 and len({re.sub(r'\W+', '', k.name.lower()) for k in (A, B)}) > 1 and A.name and B.name: out.append(finding('复制', '弱', '两张表里有一段相同', A, f'{s1} {where(A, p, p + m)} = {s2} {where(B, q, q + m)}', f'连续 {m} 个数相同，{both(A, B)}如果一张是另一张的局部放大，就是正常的。{more}', [series(A, p, p + m, f'{s1} {A.name}'), series(B, q, q + m, f'{s2} {B.name}')], m))
     return out
 
@@ -303,7 +303,7 @@ def curve_noise(curves):
                 lag, at = max(hits.items(), key=lambda t: len(t[1])); c = len(at); a, b = min(at), max(at) + w; near = lambda i: 0 <= i < len(d) and 0 <= i + lag < len(d) and abs(d[i] - d[i + lag]) < .05 * s       # from the windows to the exact ends
                 while near(a - 1): a -= 1
                 while near(b): b += 1
-                b += 2; two = sorted((a, a + lag)); out.append(finding('复制', '强', '同一条曲线里，一段被平移后又用了一次', k, k.name, f'约 {b - a} 个点的抖动和另一段完全相同，相隔 {abs(lag)} 个点：大约是第 {two[0] + 1}–{two[0] + b - a} 点和第 {two[1] + 1}–{two[1] + b - a} 点。', [series(k, 0, n)], c * w, 'line'))
+                b += 2; two = sorted((a, a + lag)); out.append(finding('复制', '强', '同一条曲线里，一段被平移后又用了一次', k, k.name, f'约 {b - a} 个点的抖动和另一段完全相同，相隔 {abs(lag)} 个点：大约是第 {two[0] + 1}–{two[0] + b - a} 点和第 {two[1] + 1}–{two[1] + b - a} 点。', [series(k, 0, n)], c * w, 'marks', marks=[[int(k.rows[t]), int(k.rows[min(n, t + b - a) - 1])] for t in two]))
     return out
 
 def drop_repeats(cols):

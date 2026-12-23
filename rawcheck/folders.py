@@ -3,7 +3,7 @@ import json, os, re, sys, time
 
 ROOT = 'RawCheckData'
 OLD = ['PaperDeskData', '工作台数据', '论文核查工作台数据', 'Paper Desk data']
-NAMES = {'材料': 'Files', '单篇': 'Single papers', '临时': 'Temp', '输出': 'Output', '举报材料': 'Letters', '附件': 'Attachments', '配图': 'Figures', '复现脚本': 'Scripts to reproduce', '随机数表': 'Random number tables', '疑点清单': 'Problem list'}
+NAMES = {'材料': 'Files', '单篇': 'Single papers', '临时': 'Temp', '输出': 'Output', '举报材料': 'Letters', '附件': 'Attachments', '配图': 'Figures', '复现脚本': 'Scripts to reproduce', '随机数表': 'Random number tables', '疑点清单': 'Problem list', '发帖图': 'Post pictures'}
 
 
 def D(s):

@@ -4,8 +4,8 @@
 # To remove it: delete those folders and take .rawcheck\bin out of your Path. Checked papers are kept in Documents\RawCheckData.
 & {
     $ErrorActionPreference = 'Stop'; $ProgressPreference = 'SilentlyContinue'
-    $version = '0.8.2'
-    $sha256 = '51d673a29ab67ad7dfdc92f3668811119cbdb2bddac7a53bb271ebb2fbbec5eb'
+    $version = '0.9.0'
+    $sha256 = '294cab7dcddc9fc19f7931989ac0e93d0c93138a6bd0d00c6fd7d30aaa3156da'
     if (-not [Environment]::Is64BitOperatingSystem) { throw 'RawCheck needs 64-bit Windows.' }
     [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
     $root = Join-Path $env:USERPROFILE '.rawcheck'; $bin = Join-Path $root 'bin'; $new = Join-Path $root 'new'; $zip = Join-Path $root 'download.zip'

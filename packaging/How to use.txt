@@ -12,10 +12,10 @@ RawCheck · Paper data checker
 
 [Checking a list]
 1. Click "Add a list" and drop in a reference list or paste it. Exports from Zotero, EndNote, CNKI, Web of Science and PubMed work, and so do references in Excel, Word and PDF files, or plain DOIs.
-2. Choose how to check. For long lists, screening first and sending only the unusual papers to the AI uses the fewest tokens.
+2. Choose how to check. By default the AI checks every paper, which is the most thorough. For long lists choose the option that screens first and hands only the unusual papers to the AI: it uses the fewest tokens. The quick screen alone gives many false alarms. Its results are only leads: let the AI judge them, then check them yourself.
 3. It finds open articles, supplements and source data by itself. Papers behind a subscription are still checked when they have a supplement or data, and marked "No article". Click "One by one" in the overview, sign in to your library and download each article; it is added by itself and the check goes on.
 4. "Overview" shows progress, papers with findings, statistics (by institution, funder, journal and more) and where reports stand. A full report is made when the list is done.
-   It goes on when you close the window. The icon next to the clock has an orange dot while papers are being checked. Click it to open the window, right-click to pause or quit. If you do not see it, click the small arrow next to the clock.
+   It goes on when you close the window. The icon next to the clock has an blue dot while papers are being checked. Click it to open the window, right-click to pause or quit. If you do not see it, click the small arrow next to the clock.
 
 [Reporting]
 1. Review the findings first. Only findings you have confirmed go into a letter.

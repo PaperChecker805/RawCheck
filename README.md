@@ -39,10 +39,10 @@
 
 ## 窗口版
 
-1. **[下载 RawCheck-0.8.2.exe](https://github.com/PaperChecker805/RawCheck/releases/download/v0.8.2/RawCheck-0.8.2.exe)**，双击打开，不用安装。
+1. **[下载 RawCheck-0.9.0.exe](https://github.com/PaperChecker805/RawCheck/releases/download/v0.9.0/RawCheck-0.9.0.exe)**，双击打开，不用安装。
 2. 在“设置”里**选谁来查**：电脑上的 Claude Code 或 Codex，或者填任何一家的 API key。
 3. **加论文**：贴上 DOI、网址或标题，RawCheck 会自动去找正文、补充材料和源数据。也可以把自己的文件拖进来。
-4. **逐条核对**，再导出成网页、PDF 或 Excel。
+4. **逐条核对**，再导出成网页、PDF 或 Excel。想发帖，点“更多”里的“做发帖图”，确认过的疑点会做成一组图，配好文案。
 
 想先试试？把 [`demo/`](demo) 里的文件一起拖进去：一篇编的小论文，埋了七种问题，还有一组干净的数据。上面那张图就是查出来的结果。
 
@@ -90,11 +90,11 @@ rawcheck export 1
 
 ## 一次查一整份清单
 
-粘贴参考文献，或者拖进 Zotero、EndNote、Web of Science、PubMed、知网导出的文件。RawCheck 会自己去找公开的论文和数据，先全部初筛，再把不寻常的交给 AI，最后给整份清单出一份总报告。
+粘贴参考文献，或者拖进 Zotero、EndNote、Web of Science、PubMed、知网导出的文件。RawCheck 会自己去找公开的论文和数据，默认每篇都让 AI 查，最后给整份清单出一份总报告。论文很多时可以选“批量查”，先初筛，只把有异常的交给 AI。
 
 ## 反映问题
 
-RawCheck 会查出论文挂了哪些基金、作者在哪些单位，用你确认过的结论起草信件。里面带了 820 条基金、高校、研究所、期刊和出版社的联系方式。信由你看过，再自己发出去。这些联系方式也能[在官网上直接查](https://paperchecker805.github.io/RawCheck/zh/channels/)。
+RawCheck 会查出论文挂了哪些基金、作者在哪些单位，用你确认过的结论起草信件。里面带了 821 条基金、高校、研究所、期刊和出版社的联系方式。信由你看过，再自己发出去。这些联系方式也能[在官网上直接查](https://paperchecker805.github.io/RawCheck/zh/channels/)。
 
 ## 数据留在你手里
 

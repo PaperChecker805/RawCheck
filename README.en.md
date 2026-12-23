@@ -39,10 +39,10 @@ You can have both. They share the same papers and findings: what an AI finds fro
 
 ## Desktop app
 
-1. **[Download RawCheck-0.8.2.exe](https://github.com/PaperChecker805/RawCheck/releases/download/v0.8.2/RawCheck-0.8.2.exe)** and open it. There is nothing to install.
+1. **[Download RawCheck-0.9.0.exe](https://github.com/PaperChecker805/RawCheck/releases/download/v0.9.0/RawCheck-0.9.0.exe)** and open it. There is nothing to install.
 2. **Choose the investigator** in Settings: Claude Code or Codex on your computer, or an API key from any provider.
 3. **Add a paper**: paste its DOI, link or title and RawCheck finds the article, supplement and source data. Or drop in your own files.
-4. **Review the findings**, then export them as a web page, PDF or Excel sheet.
+4. **Review the findings**, then export them as a web page, PDF or Excel sheet. For a post, “Pictures for a post” under “More” turns the findings you confirmed into a set of pictures with a text.
 
 Want to try it first? Drop in the files from [`demo/`](demo): a small made-up paper with seven planted problems and one clean data set. The picture above shows what comes out.
 
@@ -90,11 +90,11 @@ RawCheck also works without any AI. The basic checks still run and find random n
 
 ## Check a whole reading list
 
-Paste references or drop in a file from Zotero, EndNote, Web of Science, PubMed or CNKI. RawCheck finds the open-access papers and their data, screens them all, and sends the unusual ones to the AI. At the end you get one report for the whole list.
+Paste references or drop in a file from Zotero, EndNote, Web of Science, PubMed or CNKI. RawCheck finds the open-access papers and their data and by default has the AI check every one. At the end you get one report for the whole list. For long lists you can choose a quick screen first, with only the unusual papers going to the AI.
 
 ## Report a problem
 
-RawCheck looks up who funded the paper and where the authors work, and drafts a letter from the findings you confirmed. It comes with 820 contacts of funders, universities, institutes, journals and publishers. You read the letter and send it yourself. The contacts can also be [looked up on the website](https://paperchecker805.github.io/RawCheck/channels/).
+RawCheck looks up who funded the paper and where the authors work, and drafts a letter from the findings you confirmed. It comes with 821 contacts of funders, universities, institutes, journals and publishers. You read the letter and send it yourself. The contacts can also be [looked up on the website](https://paperchecker805.github.io/RawCheck/channels/).
 
 ## Your data stays with you
 

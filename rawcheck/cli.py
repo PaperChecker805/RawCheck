@@ -14,6 +14,7 @@ HELP = f'''RawCheck {VERSION}: check whether the data in a paper adds up.
   rawcheck show <paper> [--json]      findings and summary of one paper
   rawcheck open [paper]               look at it in the RawCheck window: findings, charts, pages. Once is enough, it updates itself
   rawcheck export <paper ...> [--pdf] [--xlsx] [--open]   a web page with findings and charts, to keep or pass on
+  rawcheck post <paper> [--from pages.json] [--no-authors]   pictures and text for a post, only from findings the user has confirmed. --draft shows what goes in
   rawcheck guide                      how to investigate a paper: read this first if you are an AI
   rawcheck tools [name]               the investigator's tools and their options
   rawcheck <tool> <paper> ...         use one, for example:
@@ -141,6 +142,12 @@ def show(A):
 def export(A):
     P, O = options(A, ('pdf', 'xlsx', 'open')); r = engine(); x = ask(r, '/api/export', dict(ids=[number(p) for p in P or ['']], parts=['html', *(k for k in ('pdf', 'xlsx') if k in O)]))
     print('\n'.join([*(os.path.join(x['path'], f) for f in x['files']), *x['note']])); 'open' in O and ask(r, '/api/open', dict(path=os.path.join(x['path'], next(f for f in x['files'] if f.endswith('.html'))), run=1)); return 0
+def post(A):
+    P, O = options(A, ('draft', 'no_authors')); i = number((P or [''])[0]); r = engine()
+    if O.get('draft'): print(json.dumps(ask(r, f'/api/post/{i}'), ensure_ascii=False, indent=1)); return 0
+    L = None
+    if O.get('from'): s = sys.stdin.read() if O['from'] == '-' else open(O['from'], encoding='utf-8-sig').read(); L = json.loads(s); L = L.get('pages') if isinstance(L, dict) else L
+    x = ask(r, f'/api/post/{i}', dict(pages=L, authors='no_authors' not in O)); print('\n'.join([*(os.path.join(x['path'], f) for f in x['files']), *x['note']])); return 0
 def tools(A):
     T = ask(engine(), '/api/cli/tools')['tools']
     for t in T:
@@ -157,7 +164,7 @@ def main():
         r = engine(False); print('RawCheck is not running.' if not r else 'Stopped.' if ask(r, '/api/cli/stop', {})['ok'] else 'The RawCheck window is open. Close it there.'); return 0
     if c == 'guide': r = engine(); print(ask(r, '/api/cli/guide')['text']); news(ask(r, '/api/state')); return 0
     if c == 'open': r = engine(); print('The window was open already and shows it now.' if ask(r, '/api/cli/open', dict(paper=number(A[1]) if A[1:] else 0))['there'] else 'Opened. The window follows by itself what is done from here.'); return 0
-    if c in ('check', 'list', 'show', 'tools', 'export'): return dict(check=check, list=listing, show=show, tools=tools, export=export)[c](A[1:])
+    if c in ('check', 'list', 'show', 'tools', 'export', 'post'): return dict(check=check, list=listing, show=show, tools=tools, export=export, post=post)[c](A[1:])
     r = engine(); t = next((t for t in ask(r, '/api/cli/tools')['tools'] if t['name'] == c), None)
     if not t: raise Bad(f'There is no command "{A[0]}". See: rawcheck help')
     if A[1:2] in (['--help'], ['-h']) or not A[1:]: return tools([c])

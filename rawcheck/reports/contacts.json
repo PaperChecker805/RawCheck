@@ -17924,5 +17924,22 @@
    "anonymous": "The page read does not say whether complaints can be anonymous; COPE copies the complainant on correspondence with the journal",
    "note": "When to escalate: go to the journal first; if there is no reply in a reasonable time, COPE can help ask about progress; file a formal complaint if still dissatisfied with the handling. Web form only, email not accepted. Covers only member journals, reviews only the process, does not judge whether data are true, and does not take cases in legal proceedings. Do not discuss the case publicly on PubPeer or social media during the review. Check the member directory first: https://members.publicationethics.org/members"
   }
+ },
+ {
+  "id": "fakereview",
+  "name": "FakeReview",
+  "url": "https://fakereview.net/help",
+  "needs": "论文网址、arXiv 编号或 DOI，加上题目、学科和具体的疑问；写清查了哪一页、哪张表、怎么查的，附上数据链接和别的可能",
+  "anonymous": "要用邮箱注册。默认每篇论文显示一个不同的化名，别的读者看不到你是谁；但网站自己存着邮箱，也知道哪条是谁发的。想匿名，就用一个没有别处用过的邮箱",
+  "source": "https://fakereview.net/about ；https://fakereview.net/help ；https://fakereview.net/privacy",
+  "checked": "2026-12-23",
+  "note": "很新的网站，网址 2026-12-22 才注册，页面上没写由谁运营，能不能长期开下去还不知道，建议先用 PubPeer。任何人都能看，注册后才能发。投稿发出去以后自己撤不掉，只能申请由管理员撤。规则要求只谈论文，不猜动机；网站声明收录不等于认定造假",
+  "kind": "公开平台",
+  "en": {
+   "name": "FakeReview",
+   "needs": "URL, arXiv ID or DOI of the paper, with title, subject and a specific concern; say which page or table you checked and how, and give links to the data and other possible explanations",
+   "anonymous": "You register with an email address. By default a different alias is shown for each paper, so other readers do not see who you are. The site itself keeps the address and knows which post belongs to which account. To stay anonymous, use an address you use nowhere else",
+   "note": "A very new site: the domain was registered on 2026-12-22 and the pages do not say who runs it. It is not known how long it will last, so try PubPeer first. Anyone can read, only registered users can post. You cannot take down a submission yourself, only ask an administrator to do it. The rules ask to discuss the paper and not to guess at motives. The site states that a listing does not establish misconduct"
+  }
  }
 ]

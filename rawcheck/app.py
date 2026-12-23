@@ -5,7 +5,7 @@ import lang
 from rawcheck import ROOT, store, folders, news, tray
 from rawcheck.ai import runner, prompts
 from rawcheck.papers import refs, edge, kinds, intake
-from rawcheck.reports import report, summary, stats, book
+from rawcheck.reports import report, summary, stats, book, post as posts
 from rawcheck.version import VERSION, HOME as SITE, key as order
 from rawcheck.folders import D
 from rawcheck.ai.runner import Q
@@ -150,7 +150,7 @@ def parse():
     a = len(L); L = refs.merge(L); have = {p['doi'] for p in store.rows("select doi from papers where doi<>''")}; [x.update(known=bool(x['doi'] and x['doi'] in have)) for x in L]; return jsonify(format=f, items=L, twice=a - len(L))
 @app.post('/api/batch')
 def batch():
-    b = request.get_json(); L = refs.merge([dict(refs.item(), **x) for x in b['items']]); L or abort(400, '清单是空的'); mode = b.get('mode') if b.get('mode') in ('sift', 'all', 'base') else 'sift'; k = store.run('insert into batches(name, created, mode, source) values(?,?,?,?)', str(b.get('name') or time.strftime('%m-%d 的清单'))[:120], time.time(), mode, str(b.get('source', ''))[:200]); t = time.time()
+    b = request.get_json(); L = refs.merge([dict(refs.item(), **x) for x in b['items']]); L or abort(400, '清单是空的'); mode = b.get('mode') if b.get('mode') in ('sift', 'all', 'base') else 'all'; k = store.run('insert into batches(name, created, mode, source) values(?,?,?,?)', str(b.get('name') or time.strftime('%m-%d 的清单'))[:120], time.time(), mode, str(b.get('source', ''))[:200]); t = time.time()
     for n, x in enumerate(L): store.run('insert into papers(title, doi, added, status, sort, batch, journal, year, mode, meta) values(?,?,?,?,?,?,?,?,?,?)', x['title'] or x['raw'][:200] or x['doi'], x['doi'], t, 'seek', t + n * 1e-4, k, x['journal'], x['year'], mode, json.dumps(dict(raw=x['raw'], authors=x['authors'][:8]), ensure_ascii=False))
     Q.wake.set(); return jsonify(id=k, papers=len(L))
 @app.get('/api/over/<int:k>')
@@ -321,10 +321,18 @@ def export():
     b = request.get_json(); k = int(b.get('batch') or 0); ids = [int(x) for x in b.get('ids') or []] or [p['id'] for p in store.rows('select id from papers where id>0' + (' and batch=?' if k > 0 else ' and batch=0' if k < 0 else '') + ' order by id', *([k] if k > 0 else []))]; P = summary.choose(ids, b.get('only'), [l for l in b.get('levels') or summary.LV if l in summary.LV])
     if b.get('dry'): return jsonify(papers=len(P), findings=sum(len(p['findings']) for p in P), open=sum(not f['mine'] for p in P for f in p['findings']))
     P or abort(400, '没有符合条件的结论'); return jsonify(**summary.export(P, b.get('parts') or ['html', 'xlsx']))
+@app.get('/api/post/<int:i>')
+def post_draft(i): store.paper(i) or abort(404); return jsonify(**posts.draft(i))
+@app.post('/api/post/<int:i>')
+def post_make(i):
+    """Pictures and text for a post, from the findings the user has confirmed. They are only written to a folder."""
+    b = request.get_json(silent=True) or {}; store.paper(i) or abort(404)
+    try: return jsonify(**posts.make(i, b.get('pages'), b.get('authors', True)))
+    except (ValueError, RuntimeError) as e: abort(400, str(e))
 @app.post('/api/open')
 def open_():
     b = request.get_json(); p = os.path.normpath(b['path']); ok = p.startswith(os.path.normpath(runner.BASE['data'])) or store.one('select 1 from files where path=?', p); ok and os.path.exists(p) or abort(404)
-    if b.get('run') and p.startswith(os.path.normpath(runner.BASE['data'])) and p.lower().endswith(('.html', '.pdf', '.xlsx')): os.startfile(p); return jsonify(ok=1)
+    if b.get('run') and p.startswith(os.path.normpath(runner.BASE['data'])) and p.lower().endswith(('.html', '.pdf', '.xlsx', '.png')): os.startfile(p); return jsonify(ok=1)
     subprocess.Popen(['explorer', '/select,', p] if os.path.isfile(p) else ['explorer', p]); return jsonify(ok=1)
 @app.post('/api/beat')
 def beat(): BEAT[0] = SEEN[0] = time.time(); return jsonify(ok=1)

@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+## 0.9.0 - 2026-12-23
+
+- 新增“做发帖图”：把你确认过的疑点做成一组图（1080 × 1440），最后一张写怎么核对，再配一份文案。在论文标题下面的“更多”里；命令行是 `rawcheck post`。软件只做图，不会替你发
+- 加一批论文时，默认改成每篇都让 AI 查；论文很多时可以选“批量查”，先初筛，有异常的再让 AI 查。三个选项的说明重写了，清单长时会先估算要用多少 token
+- 举报渠道的公开平台加了 FakeReview
+- 修正：两列数错开很多行时，证据图没有对齐，看起来对不上。结论没有受影响
+- 改进：从 PDF 里读出的曲线，如果有一段用了两遍，证据图上会标出是哪两段
+
+- New: pictures for a post. The findings you have confirmed become a set of pictures (1080 × 1440), with a last one that says how to check and a text to go with them. Under “More” at the top of a paper, or `rawcheck post` on the command line. Nothing is posted for you
+- When you add a list, the AI now checks every paper by default. For long lists there is an option that screens first and hands only the odd ones to the AI. The three options are explained better, and long lists show an estimate of the tokens
+- FakeReview is listed among the public platforms
+- Fixed: when a copied block sat many rows further down in the other column, the chart did not line the two up. The findings were not affected
+- When a curve read from a PDF uses one stretch twice, the chart now marks both
+
 ## 0.8.2 - 2026-12-23
 
 - 界面换了一套配色，浅色和深色都改了

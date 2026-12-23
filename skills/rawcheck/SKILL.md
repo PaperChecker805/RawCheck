@@ -30,6 +30,23 @@ For `finish`: `{"summary": "...", "verdict": "findings"}`, or `"nothing found"`,
 
 7. Tell the user what you found, with file, sheet and cells, and point them to the window, where they see the charts and confirm or rule out each finding (`rawcheck open <paper>` brings it to this paper). `rawcheck export <paper>` writes a web page with the findings and charts to keep or pass on.
 
+## When the user wants to post about a paper
+
+Only findings the user has confirmed in the window can be used, and the user posts, not you.
+
+1. Check the paper again before drawing: recompute each finding from the original file, look for more of the same kind, and look for a correction or retraction on the journal page.
+2. Look for a control: other columns of the same figure that do not show the pattern (`rawcheck compare`). It is the picture that convinces readers.
+3. `rawcheck post <paper> --draft` prints what would go on the pictures. Improve the words and save them as UTF-8 JSON:
+
+```json
+{"pages": [{"finding": 3, "title": "short headline, two lines at most", "say": "one or two plain sentences", "evidence": "E3"}, {"finding": 3, "tag": "Control", "title": "...", "say": "...", "evidence": "E12"}]}
+```
+
+A finding can have several pages, each with its own evidence number.
+
+4. `rawcheck post <paper> --from pages.json` writes the pictures (1080 x 1440, doubled) and a text into a folder. Look at every picture, then show the user the folder.
+5. Write about the data, not about people. If an author is named, say only what the paper itself says about their part.
+
 ## Rules
 
 - Answer in the language the user writes in. The tools and the guide may print Chinese; the fixed choices (一级/二级/三级 and 有疑点/没有发现问题) and the English forms above are both accepted.
