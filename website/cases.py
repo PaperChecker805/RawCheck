@@ -31,11 +31,13 @@ x9 = np.arange(90); y9 = np.exp(-((x9 - 34) / 9) ** 2) + own.normal(0, .035, 90)
 a7 = [f'{v:.4f}' for v in own.uniform(21, 29, 7)]; b7 = [f'{int(v[:2]) + k}{v[2:]}' for v, k in zip(a7, (2, -3, 1, 4, -2, 3, -1))]
 up = 2 + 5 * (1 - np.exp(-i60 / 20)) + own.normal(0, .13, 60); down = 7 - 4.4 * (1 - np.exp(-i60 / 26)) + own.normal(0, .13, 60)
 t11 = [f'{v:.4f}' for v in up[:7]]
+i120 = np.arange(120); peak = 7 * np.exp(-((i120 - 44) / 5) ** 2); r12 = 4 + peak + 5 * np.exp(-((i120 - 88) / 7) ** 2) + own.normal(0, .28, 120); e12 = r12 * 1.12; e12[34:55] = (r12 - .75 * peak)[34:55] * 1.12 + own.normal(0, .28, 21)          # one curve times 1.12, one peak made smaller
+i200 = np.arange(200); r13 = np.where(i200 < 90, 0., 5.) + own.normal(0, .45, 200); r13[140:180] = r13[20:60] + 5.2          # rows 20-59 used again, 5.2 higher
 assert np.allclose(np.round(s1, 4), y1) and np.allclose(np.round(c4 * 1.37, 4), d4) and sorted(mix) == sorted(mixed) and all(u[2:] == v[2:] for u, v in zip(a7, b7))
 
 # ---------------------------------------------------------------- the two panels of every case; L(en, zh) picks the language
 def seed(L):
-    y = span(y1, lo=20, hi=188); x = xs(60); return svg(line(x, y(y1), w=1.6), dots(x, y(y1))), svg(line(x, y(y1), w=6, o=.45), line(x, y(s1), HOT, 2), dots(x, y(s1), HOT, 2.2), text(L('Smooth line + seed 2024', '平滑的线 + 2024 号种子'), 8, 222, HOT, b=600), text(L('all 60 match', '60 个点全对上'), W - 8, 222, HOT, 'end'))
+    y = span(y1, lo=20, hi=188); x = xs(60); return svg(line(x, y(y1), w=1.6), dots(x, y(y1))), svg(line(x, y(y1), w=6, o=.45), line(x, y(s1), HOT, 2), dots(x, y(s1), HOT, 2.2), text(L('Fitted curve + seed 2024', '拟合曲线 + 2024 号种子'), 8, 222, HOT, b=600), text(L('all 60 match', '60 个点全对上'), W - 8, 222, HOT, 'end'))
 def back(L):
     y = span(g5, lo=20, hi=188); x = xs(12, 24, W - 24); q = (g5 - g5.min(1, keepdims=True)) / np.ptp(g5, 1)[:, None]; y2 = span([0, 1], lo=30, hi=180)
     return svg(*[line([a, a], y([g.min(), g.max()]), w=2, o=.5) + dots([a] * 5, y(g)) for a, g in zip(x, g5)], text(L('12 groups, 5 repeats each', '12 组，每组测 5 次'), 8, 222)), svg(*[line(x, y2(q[:, j]), HOT, 1.4, .55) for j in range(5)], *[dots([a] * 5, y2(g), HOT, 3.6) for a, g in zip(x, q)], text(L('Stretched to one size: all the same', '拉到一样大以后，组组相同'), 8, 222, HOT, b=600))
@@ -56,6 +58,12 @@ def shuffle(L):
 def scaled(L):
     x = xs(60); y = span(c4, d4, lo=20, hi=188); a, b = y(c4), y(d4)
     return svg(line(x, b), line(x, a, INK, 2, .7), text(L('Sample D', '样品 D'), 8, 48, MINT, b=600), text(L('Sample C', '样品 C'), W - 8, 184, INK, 'end', 600)), svg(line(x, b, w=7, o=.45), line(x, y(c4 * 1.37), HOT, 2), text(L('C × 1.37 = D', 'C × 1.37 = D'), 8, 222, HOT, b=600), text(L('at every point', '每个点都是'), W - 8, 222, HOT, 'end'))
+def retouch(L):
+    x = xs(120); y = span(r12, e12, r12 * 1.12, lo=24, hi=188); band = f'<rect x="{x[33]:.1f}" y="16" width="{x[55] - x[33]:.1f}" height="180" fill="#fde6d9"/>'
+    return svg(line(x, y(e12)), line(x, y(r12), INK, 1.8, .7), text(L('Sample F', '样品 F'), W - 8, 60, MINT, 'end', 600), text(L('Sample E', '样品 E'), W - 8, 206, INK, 'end', 600)), svg(band, line(x, y(e12), w=7, o=.45), line(x, y(r12 * 1.12), HOT, 1.8), text(L('E × 1.12 = F', 'E × 1.12 = F'), 8, 222, HOT, b=600), text(L('except in the marked place', '只有标出的一处不同'), W - 8, 222, HOT, 'end'))
+def repaste(L):
+    x = xs(200); y = span(r13, lo=24, hi=186); a, b = r13[20:60], r13[140:180]; z = span(a, lo=24, hi=186)
+    return svg(line(x, y(r13), w=1.6), text(L('One record from start to end', '一条记录，从头到尾'), 8, 222)), svg(line(xs(40), z(a), w=7, o=.45), line(xs(40), z(b - 5.2), HOT, 2), text(L('Points 141–180 minus 5.2 = points 21–60', '第 141–180 个点减 5.2 = 第 21–60 个点'), 8, 222, HOT, b=600))
 def shift(L):
     y = span(y9, lo=36, hi=196); f = lambda v: 8 + np.asarray(v) / 116 * (W - 16)
     return svg(line(f(x9), y(y9)), line(f(x9 + 26), y(y9), INK, 2, .7), text(L('Sample A', '样品 A'), float(f(34).round(1)), 22, MINT, 'middle', 600), text(L('Sample B', '样品 B'), float(f(60).round(1)), 22, INK, 'middle', 600)), svg(line(f(x9), y(y9), w=7, o=.45), line(f(x9), y(y9), HOT, 2), text(L('B moved left by 26 = A', 'B 左移 26 = A'), 8, 222, HOT, b=600))
@@ -71,8 +79,8 @@ def source(L):
 G = [
  (('Where the numbers came from', '数字的来历不对'), [
   ('seed', seed, ('Next to a random list', '和随机数放在一起'), '1_seeded_numpy.csv',
-   ('The “measurements” are random numbers', 'Software needs a starting number, called a seed, to make random numbers. The same seed always gives the same list. This curve is a smooth line plus the 60 numbers that seed 2024 gives, and every point matches.', 'The paper says the data is simulated, or that noise was added.', 'Run <code>np.random.RandomState(2024).randn(60)</code> in Python, multiply by 1.7, add the smooth line, and compare row by row.'),
-   ('“实测”数据，其实是随机数', '软件生成随机数，要先给一个编号，叫种子。编号一样，出来的数就一样。这条曲线就是一条平滑的线，加上 2024 号种子生成的 60 个数，每个点都对得上。', '论文写明是仿真数据，或者写明加了噪声。', '在 Python 里运行 <code>np.random.RandomState(2024).randn(60)</code>，乘 1.7，加上那条平滑的线，再逐行比较。')),
+   ('The “measurements” are random numbers', 'Software needs a starting number, called a seed, to make random numbers. The same seed always gives the same list. These values are a fitted curve plus the 60 numbers that seed 2024 gives, and every point matches.', 'The paper says the data is simulated, or that noise was added.', 'Run <code>np.random.RandomState(2024).randn(60)</code> in Python, multiply by 1.7, add the fitted curve, and compare row by row.'),
+   ('“实测”数据，其实是随机数', '软件生成随机数，要先给一个编号，叫种子。编号一样，出来的数就一样。这些数就是拟合曲线加上 2024 号种子生成的 60 个数，每个点都对得上。', '论文写明是仿真数据，或者写明加了噪声。', '在 Python 里运行 <code>np.random.RandomState(2024).randn(60)</code>，乘 1.7，加上那条拟合曲线，再逐行比较。')),
   ('back', back, ('Every group stretched to one size', '把每组拉到一样大'), '5_replicates.csv',
    ('Repeats worked out backwards', 'Twelve groups have different averages and different spreads, yet the five numbers always sit in the same places relative to each other. It looks as if the average and the error came first and the repeats were filled in afterwards.', 'The five numbers were calculated from one formula, and the paper does not call them measurements.', 'In each group, subtract the average and divide by the standard deviation. Then compare the groups.'),
    ('像是倒推出来的“重复测量”', '12 组的平均值和误差各不相同，可每组 5 个数的相对位置完全一样。像是先定好平均值和误差，再倒推出每次的数。', '这 5 个数本来就是按同一个公式算的，论文也没说是测量值。', '每组先减去平均值，再除以标准差，然后一组一组对比。')),
@@ -93,8 +101,14 @@ G = [
    ('The same numbers in another order', 'Drawn in order, the two groups look different. Sort each from small to large and all 60 numbers are the same.', 'It is one group, listed in two orders, and the caption says so. Numbers with few decimals can also agree by chance.', 'Copy both columns, sort each one, and subtract.'),
    ('打乱顺序，再用一次', '两组数画出来不一样。各自从小到大排好以后，60 个数全部相同。', '本来就是同一组数换了排列顺序，图注写明了。小数位很少的数，也可能碰巧相同。', '把两列复制出来，各自排序，再相减。')),
   ('scaled', scaled, ('C multiplied by 1.37', '把 C 乘 1.37'), '4_scaled.csv',
-   ('Multiplied into a second curve', 'Divide sample D by sample C and every row gives 1.37. Two real samples would each have their own small bumps.', 'A change of units, a normalisation, or D was calculated from C. Check the caption and the methods first.', 'Divide one column by the other and see whether the result stays the same.'),
-   ('乘个系数，变成另一条', '样品 D 除以样品 C，每一行都是 1.37。两个真实的样品，会各有各的细小起伏。', '换算单位、归一化，或者 D 本来就是由 C 算出来的。先看图注和方法。', '两列相除，看结果是不是一直不变。')),
+   ('Multiplied into a second curve or group', 'Divide sample D by sample C and every row gives 1.37. Two real samples would each have their own small bumps. The same goes for a small table: five animals of one group cannot all be 0.95 times those of another.', 'A change of units, a normalisation, or D was calculated from C. Check the caption and the methods first.', 'Divide one column by the other and see whether the result stays the same.'),
+   ('乘个系数，变成另一条或另一组', '样品 D 除以样品 C，每一行都是 1.37。两个真实的样品，会各有各的细小起伏。小表格也一样：一组 5 只动物，不可能每只都正好是另一组的 0.95 倍。', '换算单位、归一化，或者 D 本来就是由 C 算出来的。先看图注和方法。', '两列相除，看结果是不是一直不变。')),
+  ('retouch', retouch, ('E multiplied by 1.12', '把 E 乘 1.12'), '',
+   ('One curve, touched up in a few places', 'Apart from one peak, sample E times 1.12 covers sample F exactly, small bumps included. And that peak is the very result the figure is meant to show.', 'Both curves were worked out from one measurement, or a bad stretch was cut out and filled in, and the paper says so.', 'Divide one column by the other. Look for one value that keeps coming back, then see where it does not.'),
+   ('大半条曲线没动，只改了几处', '除了一个峰，样品 E 乘 1.12 就和样品 F 完全重合，连细小的起伏都一样。而这个峰，正是图要说明的结果。', '两条线本来就由同一次测量算出来；或者有一段坏数据删掉重补了，论文写明了。', '两列相除，看是不是总出现同一个数，再看哪几行不是。')),
+  ('repaste', repaste, ('The two stretches on top of each other', '把两段叠在一起'), '',
+   ('A stretch raised a little and used again', 'Late in the record, 40 points repeat 40 earlier ones, 5.2 higher. The level is new, but the small bumps are old. A search for equal numbers finds nothing, because every number has changed.', 'The instrument has only a few possible values. Or the curve comes from a formula or a simulation, and the paper says so.', 'Subtract each number from the next one, in the whole column. Then search these differences for a stretch that comes back.'),
+   ('一段数据抬高一点，又贴一次', '记录后面有 40 个点，和前面 40 个点一样，只是都高了 5.2。高度是新的，细小的起伏却是旧的。直接搜相同的数搜不到，因为每个数都变了。', '仪器只有几个固定的读数；或者曲线是用公式、仿真算出来的，论文写明了。', '整列里，每个数减去它上面的一个，再在这些差里找重复出现的一段。')),
   ('shift', shift, ('B moved back', '把 B 挪回去'), '',
    ('Moved along and renamed', 'The two peaks sit in different places. Move B left by 26 and it covers A exactly, small bumps included.', 'One curve was drawn twice with an offset to make it easier to read, and the caption says so.', 'Ignore the horizontal column. Compare only the vertical values.'),
    ('挪个位置，换个名字', '两个峰的位置不同。把 B 往左挪 26，就和 A 完全重合，连细小的起伏都一样。', '为了看得清楚，有意把同一条线错开画，图注写明了。', '先不管横坐标，只比较纵坐标那一列。'))]),
