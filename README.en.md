@@ -23,7 +23,17 @@ Give RawCheck a paper and its source data. An AI investigator reads the text, ru
 | **Worked-back replicates** | Repeats that keep the same pattern in every group |
 | **Typed-in numbers** | Last digits that pile up, decimals that look chosen |
 | **Repeated curves** | Two curves with exactly the same small wiggles, read straight from the figures in the PDF |
+| **Tables that do not add up** (next version) | Averages and totals that do not follow from their values, a row that is another row plus or minus one number, changed means with copied error values |
 | **Contradictions** | Text, captions, tables and source data that disagree |
+
+## Test results
+
+We tested the next version on data we generated ourselves:
+
+| Tested on | Result |
+|---|---|
+| 76 columns made the way the [ETH cases](https://www.sri.inf.ethz.ch/blog/iclr2027-irregularities) were | All found |
+| 960 clean columns and 700 clean tables | No false alarms |
 
 ## Which one to take
 
@@ -119,8 +129,35 @@ The command line: `python -m rawcheck help`. To build, run `pip install pyinstal
 | `website/` | Sources of the website, built into `docs/` |
 | `packaging/` | The build script and the guides that come with the program |
 
+## References
+
+- [seedtrace](https://github.com/YottaLee/seedtrace): we learned from it how to check for random numbers made by Stata, SAS and Excel.
+- [The ETH Zurich SRI Lab survey of ICLR 2027 submissions](https://www.sri.inf.ethz.ch/blog/iclr2027-irregularities): it showed us many ways data gets faked, such as smoothing random numbers and drawing them as a curve.
+- [ai-gengtongxue](https://github.com/DEAlden/ai-gengtongxue): it turned the ETH ideas into a tool for AI agents, and we borrowed from how it does that.
+
+<details>
+<summary>How they compare with RawCheck</summary>
+
+|  | RawCheck (next version) | seedtrace | ai-gengtongxue | ETH survey |
+|---|---|---|---|---|
+| Random numbers: seeds | 0–10000 and common seeds | 0–1999 and common seeds by default | 11 by default | — |
+| Random numbers: software | MATLAB, NumPy, Python, R, Stata, SAS, Excel | The same, and SPSS | NumPy, Python | — |
+| Random numbers that were smoothed or summed up | ✓ | ✗ | ✓ | ✓ |
+| Copied and rescaled data | ✓ | ✗ | Partly | ✓ |
+| Typed-in numbers, worked-back replicates | ✓ | ✗ | ✗ | — |
+| Arithmetic in tables | ✓ | ✗ | ✓ | ✓ |
+| Recomputes p values and confidence intervals | ✗ | ✗ | ✓ | — |
+| Compares with cited papers | ✗ | ✗ | ✓ | ✓ |
+| Reads scatter plots in pixel images | ✗ | ✓ | ✗ | — |
+| AI reads the paper and judges | ✓ | ✗ | ✓ | ✓, then checked by people |
+| Desktop window | ✓ | ✗ | ✗ | — |
+| Letters to report a problem | ✓ | ✗ | ✗ | — |
+
+“—” means that it does not apply or that the source does not say.
+
+</details>
+
 ## License
 
 [PolyForm Noncommercial 1.0.0](LICENSE.md): free to use, change and share for any noncommercial purpose.
 
-Thanks to [seedtrace](https://github.com/YottaLee/seedtrace), which inspired the checks for Stata, SAS and Excel.

@@ -23,7 +23,17 @@
 | **倒推的重复测量** | 每一组重复的相对位置都一模一样 |
 | **手打的数字** | 末位数字扎堆，小数像是挑出来的 |
 | **重复的曲线** | 两条曲线连细小的抖动都一模一样，直接从 PDF 的图里读 |
+| **算不对的表格**（下个版本） | 平均值、合计和各项对不上，一行正好是另一行加减同一个数，平均值改了误差却照抄 |
 | **前后矛盾** | 正文、图注、表格和源数据对不上 |
+
+## 测试效果
+
+我们自己造了一批数据来考它，用的是下个版本：
+
+| 测什么 | 结果 |
+|---|---|
+| 照 [ETH 案例](https://www.sri.inf.ethz.ch/blog/iclr2027-irregularities)的写法编的 76 列数 | 全部查出 |
+| 960 列干净数据、700 张干净表格 | 没有误报 |
 
 ## 选哪一个
 
@@ -119,8 +129,35 @@ python -m rawcheck
 | `website/` | 官网的源文件，生成到 `docs/` |
 | `packaging/` | 打包脚本和随程序附带的说明 |
 
+## 参考
+
+- [seedtrace](https://github.com/YottaLee/seedtrace)：怎么查 Stata、SAS、Excel 生成的随机数，是跟它学的。
+- [ETH 苏黎世 SRI 实验室对 ICLR 2027 投稿的调查](https://www.sri.inf.ethz.ch/blog/iclr2027-irregularities)：很多造假的手法是从这里知道的，比如把随机数抹平，再画成曲线。
+- [ai-gengtongxue](https://github.com/DEAlden/ai-gengtongxue)：它把 ETH 的思路做成了 AI 能用的工具，我们也参考了它的做法。
+
+<details>
+<summary>和 RawCheck 的对比</summary>
+
+|  | RawCheck（下个版本） | seedtrace | ai-gengtongxue | ETH 调查 |
+|---|---|---|---|---|
+| 随机数：种子 | 0–10000，加常用种子 | 默认 0–1999，加常用种子 | 默认 11 个 | — |
+| 随机数：软件 | MATLAB、NumPy、Python、R、Stata、SAS、Excel | 也是这些，另有 SPSS | NumPy、Python | — |
+| 抹平、累加过的随机数 | ✓ | ✗ | ✓ | ✓ |
+| 复制、乘系数 | ✓ | ✗ | 部分 | ✓ |
+| 手打数字、倒推数据 | ✓ | ✗ | ✗ | — |
+| 表格算术 | ✓ | ✗ | ✓ | ✓ |
+| 复算 p 值、置信区间 | ✗ | ✗ | ✓ | — |
+| 和被引论文对比 | ✗ | ✗ | ✓ | ✓ |
+| 从截图里读散点 | ✗ | ✓ | ✗ | — |
+| AI 读论文、下结论 | ✓ | ✗ | ✓ | ✓，最后人工核对 |
+| 窗口界面 | ✓ | ✗ | ✗ | — |
+| 举报信 | ✓ | ✗ | ✗ | — |
+
+“—”是不适用，或者原文没写。
+
+</details>
+
 ## 许可证
 
 [PolyForm Noncommercial 1.0.0](LICENSE.md)：非商业用途可以自由使用、修改和分享。
 
-感谢 [seedtrace](https://github.com/YottaLee/seedtrace)，Stata、SAS 和 Excel 的检查受它启发。
