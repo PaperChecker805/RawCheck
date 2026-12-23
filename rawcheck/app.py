@@ -97,7 +97,7 @@ def finding(f):
 
 # ---------------------------------------------------------------- adding papers
 DATA_EXT = None
-def useful(n): e = n.lower().rsplit('.', 1)[-1]; return e in ('pdf', 'xlsx', 'xlsm', 'xls', 'csv', 'txt', 'dat', 'tsv', 'xy', 'mat', 'fig', 'npy', 'npz', 'h5', 'hdf5', 'rds', 'rda', 'rdata', 'zip', 'rar', '7z', 'tar', 'gz', 'tgz') and not os.path.basename(n).startswith(('~$', '._'))
+def useful(n): e = n.lower().rsplit('.', 1)[-1]; return e in kinds.USE and not os.path.basename(n).startswith(('~$', '._'))
 @app.post('/api/upload')
 def upload():
     n = re.sub(r'[<>:"|?*\x00-\x1f]', '_', urllib.parse.unquote(request.args['name'])).replace('\\', '/').strip('/'); n = '/'.join(s for s in n.split('/') if s not in ('', '.', '..')); d = os.path.join(runner.BASE['data'], D('材料'), re.sub(r'\W', '', request.args['batch'])[:40], *n.split('/')); os.makedirs(os.path.dirname(d), exist_ok=True)
@@ -231,7 +231,7 @@ def helper():
 tail = lambda k: '…' + k[-4:] if k else ''
 @app.get('/api/settings')
 def settings():
-    s = store.get('api') or {}; k = store.open_key(s.pop('key', '')) if s.get('key') else ''; return jsonify(lang='en' if lang.EN[0] else 'zh', version=VERSION, site=SITE, lang_set=store.get('lang', 'auto'), lang_sys=system(), helper=store.paper(0)['usage'], engine=store.get('engine', ''), api=s, key=('…' + k[-4:]) if k else '', claude_model=store.get('claude_model', ''), codex_model=store.get('codex_model', ''), checks=store.get('checks', runner.CHECKS), parallel=store.get('parallel', 2), limit=store.get('limit', 300), auto_letters=store.get('auto_letters', False), sift=store.get('sift', '强'), repos=store.get('repos', True), browser=store.get('browser', False), autoreport=store.get('autoreport', True), sign=store.get('sign', ''), oa_key=tail(refs.KEYS.get('oa')), cr_key=tail(refs.KEYS.get('cr')), cr_mail=store.get('cr_mail', ''), news_on=store.get('news_on', True), bad_keys=sorted(refs.KEYS.get('bad') or ()), data=runner.BASE['data'], mcp=runner.BASE['url'])
+    s = store.get('api') or {}; k = store.open_key(s.pop('key', '')) if s.get('key') else ''; return jsonify(lang='en' if lang.EN[0] else 'zh', version=VERSION, site=SITE, lang_set=store.get('lang', 'auto'), lang_sys=system(), helper=store.paper(0)['usage'], engine=store.get('engine', ''), api=s, key=('…' + k[-4:]) if k else '', claude_model=store.get('claude_model', ''), codex_model=store.get('codex_model', ''), checks=runner.checks(), parallel=store.get('parallel', 2), limit=store.get('limit', 300), auto_letters=store.get('auto_letters', False), sift=store.get('sift', '强'), repos=store.get('repos', True), browser=store.get('browser', False), autoreport=store.get('autoreport', True), sign=store.get('sign', ''), oa_key=tail(refs.KEYS.get('oa')), cr_key=tail(refs.KEYS.get('cr')), cr_mail=store.get('cr_mail', ''), news_on=store.get('news_on', True), bad_keys=sorted(refs.KEYS.get('bad') or ()), data=runner.BASE['data'], mcp=runner.BASE['url'])
 @app.post('/api/news')
 def ask_news():
     try: n = news.look()
@@ -241,7 +241,7 @@ def ask_news():
 def local(n): return jsonify(runner.local_state(n)) if n in ('claude', 'codex') else abort(404)
 @app.post('/api/settings')
 def save():
-    b = request.get_json(); [store.set_(k, b[k]) for k in ('engine', 'claude_model', 'codex_model', 'auto_letters', 'repos', 'autoreport', 'browser', 'news_on', 'news_skip') if k in b]; 'checks' in b and store.set_('checks', [c for c in runner.CHECKS if c in b['checks']]); b.get('sift') in ('强', '强中') and store.set_('sift', b['sift']); 'sign' in b and store.set_('sign', str(b['sign'])[:200]); b.get('lang') in ('auto', 'zh', 'en') and (store.set_('lang', b['lang']), book.relang(wanted() == 'en')); [store.set_(k, max(lo, min(hi, int(b[k])))) for k, lo, hi in (('parallel', 1, 6), ('limit', 10, 5000)) if str(b.get(k, '')).isdigit()]; Q.wake.set()
+    b = request.get_json(); [store.set_(k, b[k]) for k in ('engine', 'claude_model', 'codex_model', 'auto_letters', 'repos', 'autoreport', 'browser', 'news_on', 'news_skip') if k in b]; 'checks' in b and (store.set_('checks', [c for c in runner.CHECKS if c in b['checks']]), store.set_('checks_known', runner.CHECKS)); b.get('sift') in ('强', '强中') and store.set_('sift', b['sift']); 'sign' in b and store.set_('sign', str(b['sign'])[:200]); b.get('lang') in ('auto', 'zh', 'en') and (store.set_('lang', b['lang']), book.relang(wanted() == 'en')); [store.set_(k, max(lo, min(hi, int(b[k])))) for k, lo, hi in (('parallel', 1, 6), ('limit', 10, 5000)) if str(b.get(k, '')).isdigit()]; Q.wake.set()
     for k in ('oa_key', 'cr_key'):
         if k in b: v = str(b[k]).strip(); store.set_(k, store.lock_key(v) if v else '')
     if 'cr_mail' in b:

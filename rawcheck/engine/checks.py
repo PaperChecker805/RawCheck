@@ -276,6 +276,66 @@ def typed(cols, tables=()):
             if p < -9: out.append(finding('手打痕迹', '强', '整张表的末位数字扎堆', k, '整张表', f'{t}，{lang.luck(p)}。', [dict(name='末位数字出现次数', x=list(range(10)), y=np.bincount(np.array(every) % 10, minlength=10).tolist())], len(every), 'bars'))
     return out
 
+# ---------------------------------------------------------------- arithmetic in the tables printed in the PDF or in Word
+CELL = re.compile(r'[<>~≈]?\s*([-−–+]?\d{1,3}(?:,\d{3})+(?:\.\d+)?|[-−–+]?\d*\.?\d+)\s*%?\s*(?:(?:±|\+/[-−]|\+[-−])\s*(\d*\.?\d+)\s*%?)?\s*[*†‡§¶a-d]{0,3}')
+AVG = re.compile(r'(?:the )?(?:avg|average|mean|overall average|macro avg|平均|平均值|均值)\.?(?:\s*[(（\[].{0,12})?|average (?:acc|score|accuracy)\w*\.?', re.I); SUM = re.compile(r'(?:total|sum|合计|总计|总和|小计)\.?(?:\s*[(（\[].{0,12})?', re.I)
+def cell(t):
+    """(value, decimals, spread as printed) of a cell that holds one number, else None"""
+    m = CELL.fullmatch(re.sub(r'\s+', ' ', t or '').strip())
+    if not m: return None
+    s = m[1].replace(',', '').replace('−', '-').replace('–', '-'); return float(s), len(s.partition('.')[2]), m[2]
+def unfold(G):
+    """Rows that ended up in one row of cells with several lines each are taken apart again."""
+    out = []
+    for r in G:
+        q = [(c or '').strip().split('\n') for c in r]; n = max((len(x) for x in q), default=1); k = sum(len(x) == n and any(cell(y) for y in x) for x in q)
+        out += [[x[i] if len(x) == n else x[0] if len(x) == 1 and i == 0 else '' for x in q] for i in range(n)] if n > 1 and k >= 2 and all(len(x) in (1, n) for x in q) else [[' '.join(x) for x in q]]
+    return out
+def table_math(tables):
+    out = []
+    for f, place, G in tables:
+        G = unfold(G); W = max(map(len, G), default=0)
+        if len(G) < 3 or W < 3 or len(G) > 300 or W > 60: continue
+        G = [r + [''] * (W - len(r)) for r in G]; k = Col(f, place, 1, [1], [0.], '', 'curve')
+        for ori, A in (('行', G), ('列', [list(c) for c in zip(*G)])):
+            C = [[cell(t) for t in r] for r in A]; name = [next((re.sub(r'\s+', ' ', t).strip()[:40] for t in r[:3] if re.search(r'[A-Za-z一-鿿]', t or '')), f'第 {i + 1} {ori}') for i, r in enumerate(A)]
+            # ---- an average or a total that does not follow from its own row, while the other rows do
+            head = [[A[i][j] for i in range(min(3, len(A)))] for j in range(len(A[0]))]
+            for word, want, add in (('平均值', AVG, False), ('合计', SUM, True)):
+                for j in [j for j, h in enumerate(head) if any(want.fullmatch(re.sub(r'\s+', ' ', t or '').strip(' ↑↓*')) for t in h)]:
+                    stop = max([i for i in range(j) if any(AVG.fullmatch((t or '').strip(' ↑↓*')) or SUM.fullmatch((t or '').strip(' ↑↓*')) for t in head[i])], default=0); R = []
+                    for i, r in enumerate(C):
+                        q = [x for x in r[stop + 1 if stop else 0:j] if x]
+                        if r[j] and len(q) >= 3: v = [x[0] for x in q]; e = [.5 * 10. ** -x[1] for x in q]; t = sum(v) if add else sum(v) / len(v); R.append((i, r[j][0], t, len(q), .5 * 10. ** -r[j][1] + (sum(e) if add else sum(e) / len(e))))
+                    bad = [x for x in R if abs(x[1] - x[2]) > x[4] * 1.01 + 1e-9]; good = len(R) - len(bad); far = [x for x in bad if abs(x[1] - x[2]) > 3 * x[4]]
+                    if far and good >= 3 and good >= 1.5 * len(bad): i, p, t, m, _ = max(far, key=lambda x: abs(x[1] - x[2])); out.append(finding('表格算术', '强' if good >= 5 and len(bad) <= 2 else '中', f'{word}和各项对不上', k, f'{ori}“{name[i]}”', f'表里写的{word}是 {short(p):g}，按这一{ori}的 {m} 个数算是 {float("%.6g" % t):g}，差 {float("%.3g" % abs(p - t)):g}。同一张表里另外 {good} {ori}都能算对' + (f'，还有 {len(bad) - 1} {ori}也对不上' if len(bad) > 1 else '') + '。如果用了加权，或者有几项没有列出来，就是正常的。', [], m, 'none'))
+            # ---- pairs of rows
+            use = [i for i, r in enumerate(C) if sum(x is not None for x in r) >= 5]; P = []
+            if len(use) > 120: continue
+            for x, i in enumerate(use):
+                for j in use[x + 1:]:
+                    q = [(a, b) for a, b in zip(C[i], C[j]) if a and b and a[1] == b[1]]
+                    if len(q) >= 5 and len({a[0] for a, _ in q}) >= 4: d = max(a[1] for a, _ in q); P.append((i, j, q, d, np.array([round((b[0] - a[0]) * 10 ** d) for a, b in q])))
+            if not P: continue
+            wide = float(np.median([np.subtract(*np.percentile(D, (75, 25))) for *_, D in P])); best = {}; pairs = np.log10(len(P)); luck = {}
+            for d in {p[3] for p in P if p[3]}: z = np.array([round(abs(x[0]) * 10 ** d) % 10 ** d for r in C for x in r if x and x[1] == d]); luck[d] = float(((np.unique(z, return_counts=True)[1] / len(z)) ** 2).sum())          # how often two numbers of this table share their decimals
+            for i, j, q, d, D in P:
+                a = np.array([x[0] for x, _ in q]); b = np.array([y[0] for _, y in q]); m = len(q); same = [(x, y) for x, y in q if x[2] and x[2] == y[2]]
+                if is_axis(a) or is_axis(b): continue
+                both_sd = sum(bool(x[2] and y[2]) for x, y in q)
+                if len(same) >= 6 and len(same) >= .8 * both_sd and len({x[2] for x, _ in same}) >= 4 and (D != 0).sum() >= 2: best.setdefault('sd', []).append((len(same), i, j, q, d, D, 0)); continue
+                if not D.any() or m < 5: continue
+                u, n = np.unique(D[D != 0], return_counts=True); t = int(n.max()); c = int(u[n.argmax()]); w = max(wide, 4.); s = (t - 1) * np.log10(w) + (binom.logpmf(t, m, .5) + m * np.log(2)) / -np.log(10) - pairs
+                if t >= 5 and t >= .75 * m and s >= 5 and abs(abs(c / 10 ** d) - 273) > .5: best.setdefault('add', []).append((s, i, j, q, d, D, c)); continue
+                g = 10 ** d; fine = np.array([x[1] == d for x, _ in q]); m, t = int(fine.sum()), int((D[fine] % g == 0).sum()); s = float(binom.logsf(t - 1, m, luck[d])) / -np.log(10) - pairs if d else 0
+                if t >= 5 and t >= .75 * m and s >= 4 and len({round(x * g) % g for x in a[fine].tolist()}) >= 3 and (D[fine] != 0).sum() >= .6 * m: best.setdefault('whole', []).append((s, i, j, q, d, D, t))
+            for how, L in best.items():
+                L.sort(key=lambda z: -z[0]); s, i, j, q, d, D, c = L[0]; m = len(q); two = f'{ori}“{name[i]}”和“{name[j]}”'; more = f'这张表里这样的还有 {len(L) - 1} 对。' if len(L) > 1 else ''; eg = '，'.join(f'{x[0]:g} 对 {y[0]:g}' for x, y in q[:4]); plots = [dict(name=name[i], x=list(range(1, m + 1)), y=[x[0] for x, _ in q]), dict(name=name[j], x=list(range(1, m + 1)), y=[y[0] for _, y in q])]
+                if how == 'add': t = int((D == c).sum()); out.append(finding('表格算术', '强' if s >= 8 else '中', f'一{ori}等于另一{ori}加减同一个数', k, two, f'{m} 个数里有 {t} 个正好差 {abs(c) / 10 ** d:g}（{eg}…）。分开测的两组结果不会这么整齐。如果只是换了零点或参考值，就是正常的。{more}', plots, t, 'twin'))
+                elif how == 'whole': out.append(finding('表格算术', '强' if s >= 8 else '中', f'两{ori}的小数部分一样，只差整数', k, two, f'{m} 个数里有 {c} 个的小数部分相同，差的都是整数（{eg}…），{lang.luck(-s)}。像是在另一{ori}的数上加减出来的。{more}', plots, c, 'twin'))
+                else: out.append(finding('表格算术', '强' if s >= 8 else '中', f'两{ori}的误差完全相同，平均值却不同', k, two, f'± 后面的数有 {s} 个完全一样，± 前面的数却有 {int((D != 0).sum())} 个不同（{"，".join(f"{x[0]:g}±{x[2]} 对 {y[0]:g}±{y[2]}" for x, y in [z for z in q if z[0][2] and z[0][0] != z[1][0]][:3])}…）。重新测一遍，误差不会一个不变。{more}', plots, s, 'twin'))
+    return out
+
 # ---------------------------------------------------------------- curves read from a PDF
 def curve_noise(curves):
     """The same noise drawn twice: inside one curve, or in two curves of one page. curves: Col with kind 'curve' and extra x in rows."""
@@ -314,10 +374,10 @@ def drop_repeats(cols):
         h = (s, tuple((k.c, len(k.v), hash(k.v.tobytes())) for k in q))
         if q[0].kind == 'curve' or h not in seen: seen[h] = 1; out += q
     return out
-def run(cols, tables=(), step=lambda *a: None, on=frozenset(('copy', 'scale', 'rep', 'typed', 'curve'))):
+def run(cols, tables=(), step=lambda *a: None, on=frozenset(('copy', 'scale', 'rep', 'typed', 'curve', 'table'))):
     cols = drop_repeats(cols)
     out = []; T = [k for k in cols if k.kind != 'curve']; C = [k for k in cols if k.kind == 'curve']
-    for name, f in (('复制', lambda: (copies(T) + reordered(T) if 'copy' in on else []) + (curve_noise(C) if 'curve' in on else [])), ('乘系数', lambda: scaled(T) if 'scale' in on else []), ('手打痕迹', lambda: (replicates(T) if 'rep' in on else []) + (typed(T, tables) if 'typed' in on else []))): step(name); out += f()
+    for name, f in (('复制', lambda: (copies(T) + reordered(T) if 'copy' in on else []) + (curve_noise(C) if 'curve' in on else [])), ('乘系数', lambda: scaled(T) if 'scale' in on else []), ('手打痕迹', lambda: (replicates(T) if 'rep' in on else []) + (typed(T, tables) if 'typed' in on else [])), ('表格算术', lambda: table_math(tables) if 'table' in on else [])): step(name); out += f()
     out.sort(key=lambda h: ('强中弱'.index(h['level']), -h['n'])); C = defaultdict(list); R = []
     for h in out:
         C[(h['title'], h['level'])].append(h)

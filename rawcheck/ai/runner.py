@@ -24,7 +24,7 @@ def child(pipe, paths, start, auto, env):
         last = [0.]
         def tick(f, s):
             if time.time() - last[0] > .4: last[0] = time.time(); pipe.send(('tick', float(f), s))
-        b = bench.Bench(paths, tick, start, dict(auto=auto)); pipe.send(('ok', dict(cols=len(b.cols), sheets=len(b.sheets), pdf=len(b.pdf), bad=b.bad, title=guess(b), fronts={n: [x[:6000] for x in t[:2]] for n, t in list(b.text.items())[:60] if not kinds.SI.search(n)}, names={**b.P, **{s: list(g) for s, g in b.sheets.items()}})))
+        b = bench.Bench(paths, tick, start, dict(auto=auto)); pipe.send(('ok', dict(cols=len(b.cols), sheets=len(b.sheets), pdf=len(b.pdf), bad=b.bad, title=guess(b), fronts={n: [x[:6000] for x in t[:2]] for n, t in [*list(b.text.items())[:60], *list(b.words.items())[:20]] if not kinds.SI.search(n)}, names={**b.P, **b.W, **b.K, **{s: list(g) for s, g in b.sheets.items()}})))
         while True:
             q = pipe.recv()
             if q is None: break
@@ -55,8 +55,10 @@ def guess(b):
         if re.search(r'supplementary|supporting information|reporting summary|peer review|补充材料', T, re.I): T = ''
         if (bool(T), bool(d)) > (bool(best[0]), bool(best[1])): best = (T, d)
     return best
-CHECKS = ['rng', 'extra', 'copy', 'scale', 'rep', 'typed', 'curve']
-def checks(): L = store.get('checks', CHECKS); return [c for c in L if c in CHECKS] or ['none']
+CHECKS = ['rng', 'extra', 'copy', 'scale', 'rep', 'typed', 'curve', 'table']
+def checks():
+    """The checks that are switched on. One that came with a later version is on until the settings are saved again."""
+    L = store.get('checks', CHECKS); new = [c for c in CHECKS if c not in store.get('checks_known', CHECKS[:7])] if L else []; return [c for c in CHECKS if c in L or c in new] or ['none']
 class Bench:
     def __init__(self, pid):
         self.pid = pid; self.lock = threading.Lock(); a, b = mp.get_context('spawn').Pipe(); p = store.paper(pid); F = [(f['path'], f['name']) for f in store.rows('select * from files where paper=? order by name', pid)]; miss = [n for q, n in F if not os.path.exists(q)]

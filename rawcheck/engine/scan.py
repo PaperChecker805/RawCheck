@@ -26,11 +26,13 @@ ONE = {w: np.full((w, 1), w ** -.5, np.float32) for w in (6, 8)}         # what 
 def windows(x, st=1, w=W): return np.lib.stride_tricks.sliding_window_view(x, (w - 1) * st + 1, axis=-1)[..., ::st]
 
 class Library:
-    def __init__(self, wide=True, tick=lambda f: None):
-        self.parts = []                                                # (kind, label, step, array)
-        for n, x in S.deep():
+    def __init__(self, wide=True, tick=lambda f: None, parts=None):
+        self.parts = []; self.more = {}                                # (kind, label, step, array); more: the libraries of find_hidden, made when needed
+        for n, x in S.deep() if parts is None else ():
             self.parts.append(('d', n, 1, np.asarray(x, np.float32)))
             self.parts += [('d', n, st, np.asarray(x[:1500], np.float32)) for st in ((2, 3, 4, 5, 6, 8, 10) if HABIT.search(n) else (2, 3, 4) if ' seed ' in n and len(x) >= 1500 else ())]
+        if parts is None: self.parts += [('d', n, 1, np.asarray(x, np.float32)) for n, x in S.late()]
+        else: self.parts = [('d', n, st, np.asarray(x, np.float32)) for n, st, x in parts]; wide = False
         self.jobs = []; L = 60000; buf = []; c = 0
         for i, p in enumerate(self.parts):                             # group short streams, cut long ones
             m = len(p[3]) - (W - 1) * p[2]
@@ -202,10 +204,70 @@ def find_sorted(series, lib, log=print):
         if ch < SURE and (i not in H or ch < H[i]['chance']): H[i] = _hit(series[i][0], name, 1, o, 0, n, v, z, ch, 'sorted')
     log(f'order-free columns {N}, lengths {len(G)}, {time.time() - T:.0f} s'); return list(H.values())
 
-def find_all(series, lib=None, log=print, tick=lambda f: None):
-    """series: [(key, values)] with unique keys. Every search in turn; one hit per column, the most certain one."""
-    lib = lib or Library(); P = [(i, np.asarray(v, float)) for i, (_, v) in enumerate(series)]; R = [dict(h, how='in order') for h in find(P, lib, log=log, tick=lambda f: tick(f * .94))]; tick(.95); R += find_short(P, lib, log); tick(.97)
-    done = {h['key'] for h in R}; R += find_sorted([p for p in P if p[0] not in done], lib, log); return sorted([dict(h, key=series[h['key']][0]) for h in R], key=lambda h: h['chance'])
+# ---------------------------------------------------------------- random numbers that were worked on before they were plotted
+BACK = (.4, .6, .8, .9, .96, 1.); MEAN = (3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 15, 20, 25); SAME = 2 / 3      # SAME: a moving average leaves fewer independent numbers, so its evidence counts less
+def undone(h, get):
+    """The numbers that were really compared in a hit. get(key) -> column."""
+    v = np.asarray(get(h['key']), float); w = h.get('how')
+    return v[1:] - h['c'] * v[:-1] if w == 'back' else np.diff(v) if w == 'mean' else v - np.asarray(get(h['other']), float) if w == 'pair' else v
+def alike(y, z):
+    """Similarity of two stretches, each 12 rows without their own trend, as in confirm()."""
+    if len(y) < W: return float(np.corrcoef(y, z)[0, 1])
+    A, B = _res(y)[::w], _res(z)[::w]; return float(np.mean((A * B).sum(1) / np.sqrt(np.maximum((A * A).sum(1) * (B * B).sum(1), 1e-300))))
+def others(h, y, n=10):
+    """The same comparison with the next n seeds: how alike are they? Returns [(seed, similarity, numbers)], or [] when there is no seed or the order was ignored."""
+    b = S.base(h['stream']); fam, _, s = b.rpartition(' seed ')
+    if not fam or h.get('how') == 'sorted': return []
+    a, st = h['offset'] + h['first'] * h['step'], h['step']; out = []
+    for q in range(int(s) + 1, int(s) + 1 + n):
+        z = np.asarray(S.get(f'{fam} seed {q}{h["stream"][len(b):]}', a + len(y) * st), float)[a::st][:len(y)]
+        if len(z) == len(y) and z.std() > 0: out.append((q, abs(alike(y, z)), z))
+    return out
+def _own(h, v):
+    """The exact share c of the number before, from the rows that fit."""
+    a, n, st = h['first'], h['rows'], h['step']; i = h['offset'] + a * st; z = np.asarray(S.get(h['stream'], i + n * st), float)[i::st][:n]; x, y = v[a + 1:a + n + 1], v[a:a + n]; r = lambda c: abs(alike(x - c * y, z)); c, d = .5, .5
+    for _ in range(8): C = np.clip(np.linspace(c - d, c + d, 41 if d == .5 else 13), 0, 1); c = float(C[np.argmax([r(q) for q in C])]); d /= 12 if d == .5 else 4
+    c = 1. if c > .98 and r(1.) > r(c) - 1e-3 else next((q for q in (round(c, 2), round(c, 3)) if r(q) > r(c) - 1e-6), c); return c
+def find_hidden(series, lib, groups=(), log=print, tick=lambda f: None):
+    """For columns in which nothing was found. Three things people do to random numbers before they plot them:
+    back: each number is c times the one before plus a random number (exponential smoothing, AR(1), and with c = 1 a running sum). Take that away again and plain random numbers are left.
+    mean: a moving average of k numbers. The step from one row to the next is then (x[t] - x[t-k]) / k.
+    pair: repeats around one mean line. The mean is not smooth, or the noise adds up to zero, but the difference of two repeats is the difference of two stretches of one stream.
+    Only seeds people use by habit: every form costs another round."""
+    T = time.time(); V = dict(series); H = []; more = lib.more; long = [(i, v) for i, v in series if len(v) > W + 6]
+    if long:
+        if 'back' not in more: B = S.plain(2000); more['back'] = Library(parts=[(n, 1, x) for n, x in B]); more['mean'] = Library(parts=[(f'{n} [lag {k}]', 1, x[k:800 + k] - x[:800]) for k in MEAN for n, x in B])
+        best = {}
+        for h in find([((i, c), v[1:] - c * v[:-1]) for i, v in long for c in BACK], more['back'], 3, log=log):
+            i, c = h['key']
+            if i not in best or h['chance'] < best[i]['chance']: best[i] = dict(h, key=i, c=c, how='back')
+        tick(.5)
+        for h in best.values():
+            h['c'] = _own(h, V[h['key']]); y = undone(h, V.get); q = confirm(y, h['stream'], h['step'], h['offset'], h['first'], np.sign(h['slope']) or 1)
+            if q: h.update(rows=q[0], first=q[1], last=q[2], r=round(q[3], 5), slope=q[4], intercept=q[5], chance=round(min(h['chance'], q[6] + np.log10(float(more['back'].size) * len(long) * len(BACK) * 90)), 1))
+        H += best.values(); log(f'smoothed or summed {len(best)}, {time.time() - T:.0f} s')
+        for h in find([(i, np.diff(v)) for i, v in long if i not in best], more['mean'], 3, log=log):
+            k = int(h['stream'].rsplit(' ', 1)[1][:-1]); e = np.log10(float(more['mean'].size) * len(long) * 90); c = (h['chance'] - e) * SAME + e
+            if c < SURE: H.append(dict(h, chance=round(c, 1), how='mean', k=k))
+        log(f'moving averages, {time.time() - T:.0f} s')
+    tick(.8); done = {h['key'] for h in H}; D = {}
+    for g in groups:
+        for a, b in zip(g, g[1:]):
+            if a in V and b in V and a not in done and b not in done and len(V[a]) == len(V[b]) >= 8 and len(V[a]) <= 1000: D.setdefault((len(V[a]), len(g)), []).append((a, b))
+    for (n, m), L in sorted(D.items(), key=lambda t: -len(t[1]))[:60]:
+        B = S.plain(2000); own = Library(parts=[(f'{q} [lag {n}]', 1, x[n:] - x[:-n]) for q, x in B] + [(f'{q} [lag 1]', m, np.diff(x)) for q, x in B if m > 1]); X = [(p, V[p[0]] - V[p[1]]) for p in L]; X = [(p, d) for p, d in X if len(np.unique(d)) > max(5, .6 * n)]
+        for h in (find(X, own, 2, log=log) if n >= W else find_short(X, own, log)) if X else ():
+            a, b = h['key']; h = dict(h, key=a, other=b, how='pair'); h['chance'] = round(h['chance'] + np.log10(len(D)), 1); h['chance'] < SURE and H.append(h)
+    log(f'pairs of repeats, {len(D)} lengths, {time.time() - T:.0f} s'); return H
+
+def find_all(series, lib=None, log=print, tick=lambda f: None, groups=()):
+    """series: [(key, values)] with unique keys. Every search in turn; one hit per column, the most certain one. groups: lists of keys that may be repeats of each other."""
+    lib = lib or Library(); P = [(i, np.asarray(v, float)) for i, (_, v) in enumerate(series)]; R = [dict(h, how='in order') for h in find(P, lib, log=log, tick=lambda f: tick(f * .7))]; tick(.7); R += find_short(P, lib, log); tick(.72)
+    done = {h['key'] for h in R}; R += find_sorted([p for p in P if p[0] not in done], lib, log); done = {h['key'] for h in R}; tick(.74); n = {k: i for i, (k, _) in enumerate(series)}
+    loose = {h['key']: h for h in R if h['how'] == 'in order' and h['r'] < .98}                                       # half a match: perhaps the numbers were smoothed a little
+    X = find_hidden([p for p in P if (p[0] not in done or p[0] in loose) and np.isfinite(p[1]).all()], lib, [[n[k] for k in g if k in n] for g in groups], log, lambda f: tick(.74 + .24 * f))
+    R += [h for h in X if h['key'] not in loose or h['chance'] < loose[h['key']]['chance'] - 3]; better = {h['key'] for h in R if h['how'] in ('back', 'mean', 'pair')}; R = [h for h in R if h['how'] != 'in order' or h['key'] not in better]
+    return sorted([dict(h, key=series[h['key']][0], **({'other': series[h['other']][0]} if 'other' in h else {})) for h in R], key=lambda h: h['chance'])
 
 _RU = {}
 def find_sample(v, seeds=S.NSEED):

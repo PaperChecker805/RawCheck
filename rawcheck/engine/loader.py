@@ -2,6 +2,7 @@
 import os, re, shutil, subprocess, sys, tarfile, zipfile, gzip
 import numpy as np
 import tabread, readers
+from words import WORD, CODE, read_word, read_code
 from checks import Col
 TABLE = ('xlsx', 'xlsm', 'csv', 'txt', 'dat', 'tsv', 'xy', 'xls', 'npy', 'npz', 'mat', 'h5', 'hdf5', *readers.EXT); PACK = ('zip', 'rar', '7z', 'tar', 'gz', 'tgz')
 ext = lambda p: p.lower().rsplit('.', 1)[-1] if '.' in os.path.basename(p) else ''
@@ -165,8 +166,8 @@ def picture(p, n, width=1100, part=None):
     finally: d.close()
 
 def load(paths, tmp, tick=lambda f, s: None):
-    """paths: [(path, shown name)]. Returns columns, printed tables, {pdf: [page text]}, {pdf: path}, [(file, problem)]"""
-    cols, T, text, pdfs, bad, todo = [], [], {}, {}, [], []
+    """paths: [(path, shown name)]. Returns columns, printed tables, {pdf: [page text]}, {pdf: path}, [(file, problem)], {Word file: [text]}, {script: ([text], [(line, random numbers)])}"""
+    cols, T, text, pdfs, bad, todo, words, code = [], [], {}, {}, [], [], {}, {}
     for p, name in paths:
         if ext(p) in PACK:
             tick(0, f'解压 {name}')
@@ -181,7 +182,10 @@ def load(paths, tmp, tick=lambda f, s: None):
             elif e in TABLE:
                 if z > 400e6: bad.append((name, '超过 400 MB，没有读'))
                 else: cols += read_table(p, name)
-            elif e not in ('png', 'jpg', 'jpeg', 'tif', 'tiff', 'gif', 'html', 'htm', 'md', 'json', 'xml', 'py', 'm', 'r', 'ipynb', 'docx', 'doc', 'mp4', 'avi', 'mov', 'ris'): bad.append((name, f'不支持 .{e} 格式'))
+            elif e in WORD: words[name], t = read_word(p, name); T += t
+            elif e in CODE: code[name] = read_code(p)
+            elif e in ('doc', 'rtf', 'odt'): bad.append((name, '旧的 Word 格式读不了，另存为 .docx 再加进来'))
+            elif e not in ('png', 'jpg', 'jpeg', 'tif', 'tiff', 'gif', 'html', 'htm', 'json', 'xml', 'mp4', 'avi', 'mov', 'ris'): bad.append((name, f'不支持 .{e} 格式'))
         except Exception as x: bad.append((name, f'读不了：{type(x).__name__} {str(x)[:120]}'))
         done += z
-    return cols, T, text, pdfs, bad
+    return cols, T, text, pdfs, bad, words, code

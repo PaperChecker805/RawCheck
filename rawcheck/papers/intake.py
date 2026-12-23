@@ -93,7 +93,7 @@ class Desk:
         if ext not in kinds.USE: q = free(d, n); shutil.move(f, q); store.event(pid, 'note', f'从浏览器窗口收到 {n}。这种文件程序读不了，放在论文的文件夹里，没有拿来查。'); self.got.append(n); return
         if ext == 'pdf' and b'%PDF' not in head: os.remove(f); self.tell(f'{n} 不是 PDF，多半是登录网页，没有放进来'); return
         if any(os.path.exists(o['path']) and runner.same_file(o['path'], f) for o in store.rows('select path from files where paper=?', pid) + (json.loads(p['meta'] or '{}').get('hold') or [])): os.remove(f); self.tell(f'{n} 已经有了'); self.got.append(n); return
-        k = 'data'; ok = True
+        k = kinds.by_name(n) or 'si'; ok = True
         if ext == 'pdf':
             try: T = kinds.front(f); k = 'si' if kinds.by_name(n) == 'si' else kinds.by_text(T); ok = kinds.belongs(T, p['doi'], p['title']) or not ' '.join(T).strip()
             except Exception: T = []; k = kinds.by_name(n) or 'si'; ok = False
@@ -103,7 +103,7 @@ class Desk:
         self.keep(pid, q, n, k, by)
     def keep(self, pid, q, n, k, by=''):
         store.run('insert into files(paper, path, name, size, kind) values(?,?,?,?,?)', pid, q, n, os.path.getsize(q), k); kinds.update(pid); self.got.append(n); self.due[pid] = time.time(); self.last = time.time(); self.tell('')
-        store.event(pid, 'note', f'{"用你登录过的窗口自动拿到" if by else "从浏览器窗口收到"}：{n}（{dict(pdf="论文正文", si="补充材料", data="数据")[k]}）。')
+        store.event(pid, 'note', f'{"用你登录过的窗口自动拿到" if by else "从浏览器窗口收到"}：{n}（{dict(pdf="论文正文", si="补充材料", data="数据", code="脚本或说明")[k]}）。')
     def decide(self, pid, at, yes, kind=''):
         """The user says whether a file that was put aside belongs to the paper."""
         m = json.loads(store.paper(pid)['meta'] or '{}'); H = m.get('hold') or []

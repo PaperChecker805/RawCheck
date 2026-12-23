@@ -78,12 +78,18 @@ def sample_from(u, N, size, replace, old):
     return np.array(y)
 
 # ---------------------------------------------------------------- MATLAB
+def _place(q, p):
+    """Puts a finished table where all processes look for it. Two papers checked at once make the same table: the first one stays, and Windows refuses to replace a file that is open."""
+    try: os.path.exists(p) or os.replace(q, p)
+    except OSError:
+        if not os.path.exists(p): raise
+    if os.path.exists(q): os.remove(q)
 def ml_seed(s): return 5489 if s == 0 else s
 def ml_rand(seed, n): return np.random.RandomState(ml_seed(seed)).random_sample(n)
 @functools.lru_cache(None)
 def ml_randn_table():
     p = os.path.join(TAB, 'randn_seeds_0_10000_x2000.f32')             # exported from MATLAB; computed here if the file is missing
-    if not os.path.exists(p): os.makedirs(TAB, exist_ok=True); np.stack([O.ml_randn(i, NMAT) for i in range(NSEED)]).astype(np.float32).tofile(f'{p}.{os.getpid()}'); os.path.exists(p) or os.replace(f'{p}.{os.getpid()}', p)
+    if not os.path.exists(p): os.makedirs(TAB, exist_ok=True); np.stack([O.ml_randn(i, NMAT) for i in range(NSEED)]).astype(np.float32).tofile(f'{p}.{os.getpid()}'); _place(f'{p}.{os.getpid()}', p)
     return np.memmap(p, np.float32, 'r').reshape(NSEED, NMAT)
 @functools.lru_cache(None)
 def ml_randn_default(): return O.ml_randn(0, 300000)
@@ -127,13 +133,13 @@ def wide(n=600, seeds=NSEED, cache=True, tick=lambda f: None):
             K = r_states(range(seeds)); m = n if fam == 'R runif' else 2 * n; A = np.stack([_unif(k, m) for k in K]); A = A if fam == 'R runif' else _norm(A)
         else: A = np.stack([np.asarray(f(s, n)) for s in range(seeds)])
         A = A.astype(np.float32)
-        if cache: q = f'{p}.{os.getpid()}.npy'; np.save(q, A); os.replace(q, p) if not os.path.exists(p) else os.remove(q); A = np.load(p, mmap_mode='r')      # half-written tables must never be read later
+        if cache: q = f'{p}.{os.getpid()}.npy'; np.save(q, A); _place(q, p); A = np.load(p, mmap_mode='r')      # half-written tables must never be read later
         out[fam] = A
     for fam in [f + k for f in MANY for k in ('', ' (as normal)')] if EXTRA else []:
         p = os.path.join(TAB, 'cache_%s_%d.npy' % (re.sub(r'\W+', '_', fam), seeds))
         if cache and os.path.exists(p): out[fam] = np.load(p, mmap_mode='r'); continue
         out[fam] = many(fam, range(1 if fam.startswith('SAS') else 0, seeds + (1 if fam.startswith('SAS') else 0)), 300).astype(np.float32)
-        if cache: np.save(p, out[fam])
+        if cache: q = f'{p}.{os.getpid()}.npy'; np.save(q, out[fam]); _place(q, p)
     return out
 
 def deep():
@@ -152,8 +158,25 @@ def deep():
     for fam in ('Excel VBA Rnd', 'Excel VBA Rnd (as normal)') if EXTRA else (): S.append((f'{fam} fresh session', (lambda u: O.normal(u) if 'normal' in fam else u)(O.vba([O.vba_state()], 20000)[0])))
     return S + ml_extra() + ml_other()
 
+# ---------------------------------------------------------------- the same streams, begun later or worked on. Names: "NumPy randn seed 42 [skip 2]"
+SKIP = {'NumPy randn': (1, 2, 3), 'NumPy/MATLAB rand': (1,), 'Python gauss': (1, 2, 3), 'Python random': (1,), 'R rnorm': (1,)}      # how many 32-bit draws later the numbers come out differently, instead of only moving along
+FORM = re.compile(r'(.+) \[(skip|lag) (\d+)\]')
+def base(name): m = FORM.fullmatch(name); return m[1] if m else name
+def skipped(fam, s, k, n):
+    """The numbers when the program has drawn something else before, such as rand(41), randint or a permutation."""
+    if fam.startswith('NumPy'): r = np.random.RandomState(s); r.randint(0, 2**32, k, dtype=np.uint32); return r.standard_normal(n) if fam == 'NumPy randn' else r.random_sample(n)
+    if fam == 'R rnorm': return _norm(r_unif(s, 2 * n + k)[k:])
+    p = random.Random(s); [p.getrandbits(32) for _ in range(k)]; return np.array([p.random() if fam == 'Python random' else p.gauss(0, 1) for _ in range(n)])
+def late(n=1500): return [(f'{fam} seed {s} [skip {k}]', skipped(fam, s, k, n)) for fam, K in SKIP.items() for k in K for s in COMMON]
+HIDE = sorted({*COMMON, 908, 2028, 2029, 2030}); PLAIN = ('NumPy randn', 'NumPy default_rng normal', 'MATLAB randn', 'R rnorm', 'Python gauss', 'NumPy/MATLAB rand', 'NumPy default_rng uniform')
+@functools.lru_cache(2)
+def plain(n): return [(f'{fam} seed {s}', np.asarray(get(f'{fam} seed {s}', n), float)) for fam in PLAIN for s in HIDE]
+
 def get(name, n):
     """First n numbers of a named stream (as far as they are available)."""
+    m = FORM.fullmatch(name)
+    if m and m[2] == 'lag': k = int(m[3]); x = np.asarray(get(m[1], n + k), float); return x[k:] - x[:-k]                # each number minus the one k places earlier
+    if m: fam, _, s = m[1].rpartition(' seed '); return skipped(fam, int(s), int(m[3]), n)
     if name.startswith('MATLAB rand default'): return np.random.RandomState(5489).random_sample(n)
     if name.startswith('MATLAB randn default'): return O.ml_randn(0, n)
     fam, _, s = name.rpartition(' seed ')

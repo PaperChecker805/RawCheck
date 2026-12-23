@@ -6,7 +6,7 @@
 MAJOR.MINOR.PATCH: PATCH for fixes, MINOR for new functions, MAJOR when older data can no longer be used."""
 import os, re, sys, time
 
-VERSION = '0.9.0'
+VERSION = '1.0.0'
 HOME = 'https://github.com/PaperChecker805/RawCheck'
 TOP = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))                     # the folder of the repository; the program itself does not need it
 

@@ -23,12 +23,12 @@ Give RawCheck a paper and its source data. An AI investigator reads the text, ru
 | **Worked-back replicates** | Repeats that keep the same pattern in every group |
 | **Typed-in numbers** | Last digits that pile up, decimals that look chosen |
 | **Repeated curves** | Two curves with exactly the same small wiggles, read straight from the figures in the PDF |
-| **Tables that do not add up** (next version) | Averages and totals that do not follow from their values, a row that is another row plus or minus one number, changed means with copied error values |
+| **Tables that do not add up** | Averages and totals that do not follow from their values, a row that is another row plus or minus one number, changed means with copied error values |
 | **Contradictions** | Text, captions, tables and source data that disagree |
 
 ## Test results
 
-We tested the next version on data we generated ourselves:
+We tested it on data we generated ourselves:
 
 | Tested on | Result |
 |---|---|
@@ -49,7 +49,7 @@ You can have both. They share the same papers and findings: what an AI finds fro
 
 ## Desktop app
 
-1. **[Download RawCheck-0.9.0.exe](https://github.com/PaperChecker805/RawCheck/releases/download/v0.9.0/RawCheck-0.9.0.exe)** and open it. There is nothing to install.
+1. **[Download RawCheck-1.0.0.exe](https://github.com/PaperChecker805/RawCheck/releases/download/v1.0.0/RawCheck-1.0.0.exe)** and open it. There is nothing to install.
 2. **Choose the investigator** in Settings: Claude Code or Codex on your computer, or an API key from any provider.
 3. **Add a paper**: paste its DOI, link or title and RawCheck finds the article, supplement and source data. Or drop in your own files.
 4. **Review the findings**, then export them as a web page, PDF or Excel sheet. For a post, “Pictures for a post” under “More” turns the findings you confirmed into a set of pictures with a text.
@@ -138,7 +138,7 @@ The command line: `python -m rawcheck help`. To build, run `pip install pyinstal
 <details>
 <summary>How they compare with RawCheck</summary>
 
-|  | RawCheck (next version) | seedtrace | ai-gengtongxue | ETH survey |
+|  | RawCheck | seedtrace | ai-gengtongxue | ETH survey |
 |---|---|---|---|---|
 | Random numbers: seeds | 0–10000 and common seeds | 0–1999 and common seeds by default | 11 by default | — |
 | Random numbers: software | MATLAB, NumPy, Python, R, Stata, SAS, Excel | The same, and SPSS | NumPy, Python | — |

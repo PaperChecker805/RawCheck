@@ -23,12 +23,12 @@
 | **倒推的重复测量** | 每一组重复的相对位置都一模一样 |
 | **手打的数字** | 末位数字扎堆，小数像是挑出来的 |
 | **重复的曲线** | 两条曲线连细小的抖动都一模一样，直接从 PDF 的图里读 |
-| **算不对的表格**（下个版本） | 平均值、合计和各项对不上，一行正好是另一行加减同一个数，平均值改了误差却照抄 |
+| **算不对的表格** | 平均值、合计和各项对不上，一行正好是另一行加减同一个数，平均值改了误差却照抄 |
 | **前后矛盾** | 正文、图注、表格和源数据对不上 |
 
 ## 测试效果
 
-我们自己造了一批数据来考它，用的是下个版本：
+我们自己造了一批数据来考它：
 
 | 测什么 | 结果 |
 |---|---|
@@ -49,7 +49,7 @@
 
 ## 窗口版
 
-1. **[下载 RawCheck-0.9.0.exe](https://github.com/PaperChecker805/RawCheck/releases/download/v0.9.0/RawCheck-0.9.0.exe)**，双击打开，不用安装。
+1. **[下载 RawCheck-1.0.0.exe](https://github.com/PaperChecker805/RawCheck/releases/download/v1.0.0/RawCheck-1.0.0.exe)**，双击打开，不用安装。
 2. 在“设置”里**选谁来查**：电脑上的 Claude Code 或 Codex，或者填任何一家的 API key。
 3. **加论文**：贴上 DOI、网址或标题，RawCheck 会自动去找正文、补充材料和源数据。也可以把自己的文件拖进来。
 4. **逐条核对**，再导出成网页、PDF 或 Excel。想发帖，点“更多”里的“做发帖图”，确认过的疑点会做成一组图，配好文案。
@@ -138,7 +138,7 @@ python -m rawcheck
 <details>
 <summary>和 RawCheck 的对比</summary>
 
-|  | RawCheck（下个版本） | seedtrace | ai-gengtongxue | ETH 调查 |
+|  | RawCheck | seedtrace | ai-gengtongxue | ETH 调查 |
 |---|---|---|---|---|
 | 随机数：种子 | 0–10000，加常用种子 | 默认 0–1999，加常用种子 | 默认 11 个 | — |
 | 随机数：软件 | MATLAB、NumPy、Python、R、Stata、SAS、Excel | 也是这些，另有 SPSS | NumPy、Python | — |

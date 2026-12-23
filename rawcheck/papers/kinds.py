@@ -1,22 +1,26 @@
 """What each file of a paper is (the article, a supplement, data) and what the paper still lacks."""
 import json, os, re
+from words import WORD, CODE, read_word
 from rawcheck import store
 from rawcheck.papers import refs
 
 SI = re.compile(r'suppl?(?!y)|supporting|MOESM|_sm\b|_si\b|\bmmc\d|\bsapp\b|peer.?review|reporting|补充', re.I)      # names that publishers give to supplements
-USE = {'pdf', 'xlsx', 'xlsm', 'xls', 'csv', 'txt', 'dat', 'tsv', 'xy', 'mat', 'fig', 'npy', 'npz', 'h5', 'hdf5', 'rds', 'rda', 'rdata', 'zip', 'rar', '7z', 'tar', 'gz', 'tgz'}      # what the program can read
+USE = {'pdf', 'xlsx', 'xlsm', 'xls', 'csv', 'txt', 'dat', 'tsv', 'xy', 'mat', 'fig', 'npy', 'npz', 'h5', 'hdf5', 'rds', 'rda', 'rdata', 'zip', 'rar', '7z', 'tar', 'gz', 'tgz', *WORD, *CODE}      # what the program can read
 MISSING = dict(text='缺正文', data='没有数据表')
 
 
 def by_name(n):
     """'' when the name alone does not say it."""
     b = os.path.basename(n.replace('\\', '/'))
-    if not b.lower().endswith('.pdf'): return 'data'
+    e = b.lower().rsplit('.', 1)[-1]
+    if e in CODE or e in ('md', 'rst'): return 'code'                                            # scripts and notes: neither text nor data of the paper
+    if e not in ('pdf', 'docx', 'docm'): return 'data'
     return 'pdf' if re.fullmatch(r'(正文|Article)(_\d+)?\.pdf', b) else 'si' if SI.search(b) else ''
 
 
 def front(path, n=3):
     """Text of the first pages, one string per page."""
+    if not path.lower().endswith('.pdf'): return read_word(path, '')[0][:n]
     import pypdfium2 as P
     with refs.PDF:
         d = P.PdfDocument(path)

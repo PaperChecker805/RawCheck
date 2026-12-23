@@ -3,7 +3,7 @@ import json, re
 from rawcheck import store
 from rawcheck.reports import report
 LV = ('一级', '二级', '三级'); OVER = ('yours', 'bad', 'fine', 'clean', 'basic')
-KIND = {'随机数': ('和软件的随机数对得上', 'Matches software random numbers'), '复制': ('同一份数据重复使用', 'The same data used again'), '乘系数': ('乘个系数变成另一组', 'One set is another times a factor'), '倒推数据': ('重复测量像是倒推的', 'Repeats that look worked out backwards'), '手打痕迹': ('数字像是手打的', 'Numbers that look typed')}; ELSE = ('文字、图和数据对不上，或其他', 'Text, figures and data disagree, or other')
+KIND = {'随机数': ('和软件的随机数对得上', 'Matches software random numbers'), '复制': ('同一份数据重复使用', 'The same data used again'), '乘系数': ('乘个系数变成另一组', 'One set is another times a factor'), '倒推数据': ('重复测量像是倒推的', 'Repeats that look worked out backwards'), '手打痕迹': ('数字像是手打的', 'Numbers that look typed'), '表格算术': ('论文表格里的数算不对', 'Numbers in a printed table that do not add up')}; ELSE = ('文字、图和数据对不上，或其他', 'Text, figures and data disagree, or other')
 LAND = {k: (z, e) for k, z, e in (x.split('|') for x in '''CN|中国大陆|Mainland China
 HK|中国香港|Hong Kong, China
 MO|中国澳门|Macao, China

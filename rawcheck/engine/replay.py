@@ -14,28 +14,43 @@ def split(name):
     if name.endswith(' default'): return name[:-8], 5489
     if ' seed ' in name: a, s = name.rsplit(' seed ', 1); return a, int(s)
     return name, None
-def scripts(h, v, where):
-    """h: a hit from scan.find_all, v: the whole column. Returns {file extension: script}."""
-    fam, s = split(h['stream']); a, L, st, off = h['first'], h['rows'], h['step'], h['offset']; y = [float(x) for x in np.asarray(v, float)[a:a + L]]; srt = h.get('how') == 'sorted'; i0 = off if srt else off + a * st; n = i0 + (L - 1) * st + 1; num = '[' + ', '.join(repr(x) for x in y) + ']'; out = {}; f = dict(s=s, n=n, m=5489 if s == 0 else s)
-    head = f'{where}, rows {a + 1}-{a + L} of the column, against {h["stream"]}, number {i0 + 1} onward' + (f', every {st}th' if st > 1 else '') + (', both sorted' if srt else '')
+def scripts(h, v, where, other=None):
+    """h: a hit from scan.find_all, v: the whole column, other: the second column when the difference of two was compared. Returns {file extension: script}."""
+    name = re.sub(r' \[.*', '', h['stream']); form = re.search(r'\[(skip|lag) (\d+)\]', h['stream']); fam, s = split(name); a, L, st, off = h['first'], h['rows'], h['step'], h['offset']; how = h.get('how'); step = how in ('back', 'mean'); y = [float(x) for x in np.asarray(v, float)[a:a + L + step]]; srt = how == 'sorted'; i0 = off if srt else off + a * st; n = i0 + (L - 1) * st + 1; num = '[' + ', '.join(repr(x) for x in y) + ']'; out = {}; f = dict(s=s, n=n, m=5489 if s == 0 else s)
+    head = f'{where}, rows {a + 1}-{a + L + step} of the column, against {name}, number {i0 + 1} onward' + (f', every {st}th' if st > 1 else '') + (', both sorted' if srt else '')
     if fam in _FN:
-        need = 'import math\n' + source('_zig', 'ml_randn') if fam == 'MATLAB randn' else ''
+        need = 'import math\n' + source('_zig', 'ml_randn') if fam == 'MATLAB randn' else ''; k = int(form[2]) if form else 0; e = _FN[fam].format(s='s', n='n', m='(5489 if s == 0 else s)')
+        if form and form[1] == 'lag': body = f'n += {k}; x = {e}; return x[{k}:] - x[:-{k}]          # each number minus the one {k} places earlier'
+        elif form and fam.startswith('NumPy'): body = f"r = np.random.RandomState(s); r.randint(0, 2**32, {k}, dtype=np.uint32); return r.{'standard_normal' if fam == 'NumPy randn' else 'random_sample'}(n)          # {k} draws were used for something else before"
+        elif form: body = f"p = random.Random(s); [p.getrandbits(32) for _ in range({k})]; return np.array([p.{'random()' if fam == 'Python random' else 'gauss(0, 1)'} for _ in range(n)])          # {k} draws were used for something else before"
+        else: body = f'return {e}'
+        work = f'y = y[1:] - {h["c"]!r} * y[:-1]          # take away the share of the number before' if how == 'back' else f'y = np.diff(y)          # a moving average of {h["k"]} random numbers changes by (x[t] - x[t - {h["k"]}]) / {h["k"]} in each step' if how == 'mean' else f'y = y - np.array({[float(x) for x in np.asarray(other, float)[a:a + L]]!r})          # minus the other column' if how == 'pair' else ''
         out['py'] = f'''# {head}
 # needs only numpy
 import random
 import numpy as np
 {need}
+def stream(s, n):
+    {body}
+
 y = np.array({num})
-z = {_FN[fam].format(**f)}[{i0}::{st}][:len(y)]
-{"y, z = np.sort(y), np.sort(z)" + ("[::-1]" if h["slope"] < 0 else "") if srt else ""}
-w = 12; t = np.arange(w); D = np.linalg.qr(np.vander(t / w, 3))[0]     # compare in stretches of 12 rows, each without its own trend
-def res(x): x = x - D @ (D.T @ x); return x
-if len(y) >= 24 and not {srt}:
-    P = [(res(y[i:i + w]), res(z[i:i + w])) for i in range(0, len(y) - w + 1, w)]; r = [a @ b / np.sqrt((a @ a) * (b @ b)) for a, b in P]; k = sum(a @ b for a, b in P) / sum(b @ b for a, b in P)
-    print('correlation in each stretch of 12 rows:', np.round(r, 4)); print('size of the random part:', round(k, 6))
-else:
-    k, c = np.polyfit(z, y, 1); print('correlation', np.corrcoef(y, z)[0, 1]); print('value =', c, '+', k, '* random number'); print('largest difference', np.abs(y - c - k * z).max())
+{work}
+w = 12; D = np.linalg.qr(np.vander(np.arange(w) / w, 3))[0]     # compare in stretches of 12 rows, each without its own trend
+def res(x): return x - D @ (D.T @ x)
+def compare(s, show=False):
+    z = stream(s, {n})[{i0}::{st}][:len(y)]
+    if len(y) >= 24 and not {srt}:
+        P = [(res(y[i:i + w]), res(z[i:i + w])) for i in range(0, len(y) - w + 1, w)]; r = [a @ b / np.sqrt((a @ a) * (b @ b)) for a, b in P]; k = sum(a @ b for a, b in P) / sum(b @ b for a, b in P)
+        if show: print('correlation in each stretch of 12 rows:', np.round(r, 4)); print('size of the random part:', round(k, 6))
+        return np.mean(r)
+    q = np.sort(y) if {srt} else y; z = np.sort(z){"[::-1]" if srt and h["slope"] < 0 else ""} if {srt} else z; k, c = np.polyfit(z, q, 1)
+    if show: print('value =', c, '+', k, '* random number'); print('largest difference', np.abs(q - c - k * z).max())
+    return np.corrcoef(q, z)[0, 1]
+
+print('seed {s}: correlation', compare({s}, True))
+{'' if srt else f"for s in range({s} + 1, {s} + 11): print('seed', s, 'for comparison:', round(compare(s), 3))"}
 '''
+    if form or how in ('back', 'mean', 'pair'): return out
     tail = 'r <- cor(y, z); print(r); print(coef(lm(y ~ z)))' if L < 24 or srt else 'k <- (seq_along(y) - 1) %/% 12\nprint(sapply(split(seq_along(y), k), function(i) if (length(i) > 4) cor(resid(lm(y[i] ~ poly(i, 2))), resid(lm(z[i] ~ poly(i, 2)))) else NA))'
     if fam in _R: out['R'] = f'# {head}\ny <- c({num[1:-1]})\nset.seed({s}); z <- {_R[fam].format(n=n)}[seq({i0 + 1}, by = {st}, length.out = length(y))]\n' + ('y <- sort(y); z <- sort(z)\n' if srt else '') + tail + '\n'
     if fam in _M: out['m'] = f"% {head}\ny = {num}';\nrng({s if s != 5489 else 0}, 'twister'); z = {_M[fam].format(n=n)}; z = z({i0 + 1}:{st}:end); z = z(1:numel(y));\n" + ('y = sort(y); z = sort(z);\n' if srt else '') + ("disp(corrcoef(y, z)); disp(polyfit(z, y, 1))\n" if L < 24 or srt else "for i = 1:12:numel(y)-11, k = i:i+11; t = (1:12)'; a = y(k) - polyval(polyfit(t, y(k), 2), t); b = z(k) - polyval(polyfit(t, z(k), 2), t); c = corrcoef(a, b); fprintf('rows %d-%d  r = %.4f\\n', k(1), k(end), c(1,2)); end\n")

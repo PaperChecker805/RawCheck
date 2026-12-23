@@ -61,12 +61,21 @@ def evidence(e):
     return e
 def page(h): return re.sub(r'>([^<>]*[一-鿿][^<>]*)<', lambda m: '>' + to_en(m[1]) + '<', h) if EN[0] else h      # the text of a report page
 SUP = str.maketrans('-0123456789', '⁻⁰¹²³⁴⁵⁶⁷⁸⁹')
-def luck(p):
-    """p: log10 of the probability that a match is chance. In words, with the lottery (1 in 17,721,088) for scale."""
+def luck(p, sure=-3):
+    """p: log10 of the probability that a match is chance. In words, with the lottery (1 in 17,721,088) for scale. Above `sure` it may be a coincidence."""
     p = float(p); p = 0 if p != p else round(max(p, -300)); k = int(-p / 7.2485); x = f'碰巧对上的概率约 10{str(p).translate(SUP)}'
+    if p > sure: return f'有可能是巧合（{x}）'
     return f'几乎不可能是巧合（{x}，比连中 {k} 次双色球一等奖还难）' if k > 1 else f'几乎不可能是巧合（{x}）' if p <= -7 else f'不像是巧合（{x}）' if p <= -3 else f'有可能是巧合（{x}）'
 def match(where, stream, first, step, ordered, n, r, slope):
     """What it means that a column follows a stream of random numbers, for readers who do not know statistics."""
     return f'{where}：这些数可以看成“一条平滑的曲线，加上上下的小抖动”。减掉曲线，剩下的抖动和 {stream} 的随机数{"一模一样" if float(r) >= .99995 else "几乎一样"}：从第 {first} 个数开始，{n} 个都对得上，每个数都乘了 {float(slope):.4g}（相似度 {float(r):.5f}，1 就是完全一样{f"，每 {step} 个取 1 个" if int(step) > 1 else ""}{"，两边都先从小到大排好再比" if ordered else ""}）。'
+def worked(how, where, stream, first, n, r, c=0, k=0):
+    """The same for random numbers that were worked on before they were plotted."""
+    a = '一模一样' if abs(float(r)) >= .99995 else '几乎一样'; t = f'从第 {first} 个数开始，{n} 个都对得上（相似度 {abs(float(r)):.5f}，1 就是完全一样）。'
+    if how == 'pair': return f'{where}：把这两列相减，得到的数和 {stream} 里两段随机数的差{a}：{t}也就是说，这几次重复之间的差别是用随机数加出来的。'
+    if how == 'mean': return f'{where}：这条曲线的抖动，是把随机数每 {k} 个取一次平均得到的。照样平均以后，和 {stream} 的随机数{a}：{t}'
+    if float(c) == 1: return f'{where}：除了平滑的曲线，上下的抖动是一步步累加出来的，每一步加一个随机数。把相邻两个数相减，得到的数和 {stream} 的随机数{a}：{t}'
+    return f'{where}：除了平滑的曲线，每一处抖动都等于上一处的 {float(c):.4g} 倍，再加一个随机数。把上一处的影响减掉，剩下的和 {stream} 的随机数{a}：{t}'
+def swap(s, r, n): return f'换成后面 {n} 个种子再比，都对不上：种子 {s} 的相似度只有 {r[0]:.2f}，最像的一个也只有 {max(r):.2f}。'
 OLD = re.compile(r'(\S+（.*?）第 \d+–\d+ 行.*?)，去掉平缓的走势后，等于 (.+?) 的第 (\d+) 个数起(?:、每 (\d+) 个取 1 个)?(（两边都排序后比较）)?，共 (\d+) 个数，相关系数 ([\d.]+)，系数 (-?[\d.e+-]+?)。')
 def reword(s): return OLD.sub(lambda m: match(m[1], m[2], m[3], m[4] or 1, m[5], m[6], m[7], m[8]), re.sub(r'碰巧这样的(?:次数|概率)约 10 的 (-?\d+) 次方', lambda m: luck(int(m[1])), s))      # results saved by earlier versions

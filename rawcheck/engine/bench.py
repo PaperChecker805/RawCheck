@@ -8,10 +8,11 @@ from checks import Col, letter, short
 
 LEVEL = '强中弱'
 
+FIRM = -10                                                             # log10. Every match confirmed by hand is below -17; one real curve of 21 points came to -5 by luck
 class Bench:
     def __init__(self, paths, tick=lambda f, s: None, start=0, state=None):
         self.n = start; self.tick = tick; self.lib = None; self.tmp = tempfile.mkdtemp(prefix='wb_', dir=os.environ.get('WB_TMP') or None); loader.NOTES.clear()
-        self.cols, self.printed, self.text, self.pdf, self.bad = loader.load(paths, self.tmp, tick); self.notes = dict(loader.NOTES); self.cols = checks.drop_repeats(self.cols); self.sheets = {}; self.by = defaultdict(dict); num = {}
+        self.cols, self.printed, self.text, self.pdf, self.bad, self.words, self.code = loader.load(paths, self.tmp, tick); self.notes = dict(loader.NOTES); self.cols = checks.drop_repeats(self.cols); self.sheets = {}; self.by = defaultdict(dict); num = {}
         for k in self.cols:
             g = (k.file, k.sheet)
             if g not in num: num[g] = f'S{len(num) + 1}'; self.sheets[num[g]] = g
@@ -19,6 +20,7 @@ class Bench:
         for g in self.notes:
             if g not in num and self.notes[g]: num[g] = f'S{len(num) + 1}'; self.sheets[num[g]] = g
         self.tabs = {f'T{i + 1}': t for i, t in enumerate(self.printed)}
+        self.W = {f'W{i + 1}': n for i, n in enumerate(self.words)}; self.K = {f'C{i + 1}': n for i, n in enumerate(sorted(self.code, key=lambda n: (not self.code[n][1], n)))}      # Word files; scripts, those that draw random numbers first
         self.P = {f'P{i + 1}': n for i, n in enumerate(self.text)}; self.auto = (state or {}).get('auto'); self.addr = {id(k): '%s!%s' % k.u for k in self.cols}
     def close(self): shutil.rmtree(self.tmp, ignore_errors=True)
     # -------------------------------------------------- addresses
@@ -45,23 +47,41 @@ class Bench:
         t0 = time.time()
         def left(f):                                                                      # say how long it will take when it takes long
             s = (time.time() - t0) / f * (1 - f) if f > .04 else 0; self.tick(f, f'比对随机数，还要约 {round(s / 60)} 分钟' if s > 90 else '比对随机数')
-        H = [] if lib is None else scan.find_all([(i, k.v[:20000]) for i, k in enumerate(C)], lib, log=lambda *a: None, tick=left)
+        H = [] if lib is None else scan.find_all([(i, k.v[:20000]) for i, k in enumerate(C)], lib, log=lambda *a: None, tick=left, groups=self.repeats(C))
         G = defaultdict(list)
-        for h in H: G[(C[h['key']].file, C[h['key']].sheet, h['stream'])].append(h)
-        for (f, s, name), L in sorted(G.items(), key=lambda t: min(h['chance'] for h in t[1]))[:60]: out.append(self.random_ev(C, L))
+        for h in H: G[(C[h['key']].file, C[h['key']].sheet, h['stream'], h['how'] in ('back', 'mean', 'pair') and h['how'])].append(h)
+        for (f, s, name, _), L in sorted(G.items(), key=lambda t: min(h['chance'] for h in t[1]))[:60]: out.append(self.random_ev(C, L))
+        for c, n in list(self.K.items())[:40] if 'rng' in on else []:
+            hit = self.code[n][1]
+            if hit: out.append(self.ev('脚本', '画图或导出数据的脚本里用到了随机数', f'{c} {n[-80:]}：' + '；'.join(f'第 {i} 行 {t}' for i, t in hit[:8]) + (f'；还有 {len(hit) - 8} 行' if len(hit) > 8 else '') + '。模拟、训练模型、把散点左右错开都会用到随机数，那是正常的。要看这段代码画的是哪张图，论文说那是实测还是模拟。', strength='弱', file=n, sheet='', loc=c, mode='none'))
         self.tick(.9, '查复制、倍数和手打痕迹'); F = checks.run(self.cols, self.printed, on=on); back = {(k.file, k.sheet): keep[id(k)][0] for k in self.cols}
         for h in F: out.append(self.ev(h['kind'], h['title'], f"{back.get((h['file'], h['sheet']), '')} {h['loc']}。{h['detail']}", h['plots'], strength=h['level'], file=h['file'], sheet=h['sheet'], loc=h['loc'], mode=h['mode'], marks=h.get('marks'), shift=h.get('shift')))
         for k in self.cols: k.u = keep[id(k)]
         self.auto = out; return out
+    def repeats(self, C):
+        """Neighbouring columns with the same rows: they may be repeats of one measurement. Lists of positions in C."""
+        out = []; run = []
+        for i, k in enumerate(C):
+            q = C[run[-1]] if run else None
+            if q is not None and (k.file, k.sheet, k.kind, len(k.v)) == (q.file, q.sheet, q.kind, len(q.v)) and (k.kind == 'curve' or k.c == q.c + 1 and np.array_equal(k.rows, q.rows)) and len(run) < 12: run.append(i); continue
+            len(run) > 1 and out.append(run); run = [i]
+        return out + ([run] if len(run) > 1 else [])
     def random_ev(self, C, L, note=''):
-        h = L[0]; k = C[h['key']]; v = k.v; srt = h['how'] == 'sorted'; a, n, st, off = h['first'], h['rows'], h['step'], h['offset']; stream = re.sub(r'^(MATLAB \w+) (seed (0|5489)|default)$', r'\1 默认状态', h['stream']); i0 = off + (0 if srt else a * st); sheet, c = k.u if isinstance(k.u, tuple) else ('', '')
+        h = L[0]; k = C[h['key']]; how = h['how']; srt = how == 'sorted'; v = scan.undone(h, lambda q: C[q].v); at = k.rows[1:] if how in ('back', 'mean') else k.rows; a, n, st, off = h['first'], h['rows'], h['step'], h['offset']
+        place = lambda q: q.u if isinstance(q.u, tuple) else ('', ''); stream = re.sub(r'^(MATLAB \w+) (seed (0|5489)|default)$', r'\1 默认状态', S.base(h['stream'])); i0 = off + (0 if srt else a * st); sheet, c = place(k)
         z = np.asarray(S.get(h['stream'], i0 + n * st), float)[i0::st][:n]; y = v[a:a + n]
         if srt: y, z = np.sort(y), np.sort(z)[::-1 if h['slope'] < 0 else 1]
-        r = y - h['slope'] * z; w = min(9, n // 3) | 1; base = np.full(n, r.mean()) if n < 24 or srt else np.convolve(np.pad(r, w // 2, 'edge'), np.ones(w) / w, 'valid'); m = min(n, 160); x = [int(q) for q in (range(1, m + 1) if srt else k.rows[a:a + m])]
-        scripts = replay.scripts(h, v, f'{k.file} {k.sheet} {c}') if len(v) <= 20000 else {}
-        t = lang.match(f'{sheet}!{c}（{k.name or "无列名"}）第 {int(k.rows[a])}–{int(k.rows[a + n - 1])} 行{note}', stream, i0 + 1, st, srt, n, h['r'], h['slope']) + lang.luck(h['chance']) + '。'
-        if len(L) > 1: t += '同一张表里对上同一串的还有：' + '；'.join(f'{(C[q["key"]].u if isinstance(C[q["key"]].u, tuple) else ("", ""))[1]} 列第 {q["offset"] + q["first"] * q["step"] + 1} 个数起，{q["rows"]} 个' for q in L[1:45]) + '。'
-        return self.ev('随机数', f'和 {stream} 的随机数对上', t, [dict(name='论文里的数', x=x, y=[short(q) for q in y[:m]]), dict(name='平滑的曲线 + 随机数', x=x, y=[short(q) for q in (base + h['slope'] * z)[:m]])], strength='强', file=k.file, sheet=k.sheet, loc=f'{sheet}!{c}', mode='overlay', scripts=scripts)
+        r = y - h['slope'] * z; w = min(9, n // 3) | 1; base = np.full(n, r.mean()) if n < 24 or srt else np.convolve(np.pad(r, w // 2, 'edge'), np.ones(w) / w, 'valid'); m = min(n, 160); x = [int(q) for q in (range(1, m + 1) if srt else at[a:a + m])]; line = lambda name, q, **o: dict(name=name, x=x, y=[short(p) for p in q[:m]], **o)
+        two = C[h['other']] if how == 'pair' else None; where = f'{sheet}!{c}（{k.name or "无列名"}）' + (f'和 {place(two)[0]}!{place(two)[1]}（{two.name or "无列名"}）' if two else '') + f'第 {int(at[a])}–{int(at[a + n - 1])} 行{note}'
+        t = lang.match(where, stream, i0 + 1, st, srt, n, h['r'], h['slope']) if how not in ('back', 'mean', 'pair') else lang.worked(how, where, stream, i0 + 1, n, h['r'], h.get('c', 0), h.get('k', 0))
+        if '[skip' in h['stream']: t += '程序在这之前还抽过别的随机数，所以整串要错开一点才对得上。'
+        P = [line({'back': '相邻两个数相减以后' if h.get('c') == 1 else '减掉上一处的影响以后', 'mean': '论文里相邻两个数的差', 'pair': '论文里两列的差'}.get(how, '论文里的数'), y), line('平滑的曲线 + 随机数', base + h['slope'] * z)]
+        if O := scan.others(h, y): t += lang.swap(O[0][0], [q[1] for q in O], len(O)); q = O[0][2]; P.append(line(f'换成种子 {O[0][0]}', base + h['slope'] * q, control=True))
+        weak = h['chance'] > FIRM; t += lang.luck(h['chance'], FIRM) + '。' + ('真的随机数通常对得准得多，只凭这一条不能下结论。' if weak else '')
+        try: scripts = replay.scripts(h, k.v, f'{k.file} {k.sheet} {c}', None if two is None else two.v) if len(v) <= 20000 else {}
+        except KeyError: scripts = {}
+        if len(L) > 1: t += '同一张表里对上同一串的还有：' + '；'.join(f'{place(C[q["key"]])[1]} 列第 {q["offset"] + q["first"] * q["step"] + 1} 个数起，{q["rows"]} 个' for q in L[1:45]) + '。'
+        return self.ev('随机数', f'和 {stream} 的随机数{"有点像" if weak else "对上"}', t, P, strength='中' if weak else '强', file=k.file, sheet=k.sheet, loc=f'{sheet}!{c}', mode='overlay', scripts=scripts)
     # -------------------------------------------------- tools: each returns dict(text, evidence=[...], image=bytes or None)
     def call(self, name, a):
         try: r = getattr(self, 't_' + name)(**{k: v for k, v in (a or {}).items() if v not in (None, '')})
@@ -77,12 +97,14 @@ class Bench:
                 for i, t in enumerate(self.text[n]):
                     for m in re.finditer(r'^\s*((?:Supplementary |Extended Data )?(?:Fig(?:ure)?|Table)\.?\s*S?\d+[.:|\s][^\n]{8,140})', t, re.M | re.I): cap.append(f'  {p} 第{i + 1}页  {m[1].strip()}')
                 o += [f'\n{p} 的图注和表题：'] + cap[:70] + ([f'  …还有 {len(cap) - 70} 条，用 search_paper 查'] if len(cap) > 70 else []) if cap else []
+            if self.W: o.append('\nWord 和说明文件（用 read_page 读，page 是第几段）：'); o += [f'{p}  {n[-90:]}（{len(self.words[n])} 段）' for p, n in list(self.W.items())[:30]]
+            if self.K: o.append(f'\n脚本（共 {len(self.K)} 个，用 read_page 读，page 是第几段）：'); o += [f'{p}  {n[-90:]}（{len(self.code[n][0])} 段）' + (f'，画图或导出数据时用了随机数：第 {"、".join(str(i) for i, _ in self.code[n][1][:6])} 行' if self.code[n][1] else '') for p, n in list(self.K.items())[:40]]
             if self.bad: o.append('\n没读成的文件：' + '；'.join(f'{n}（{w}）' for n, w in self.bad[:15]))
         K = list(self.sheets.items()); n = 70; o.append(f'\n数据表（共 {len(K)} 张，第 {page} 页）：')
         for s, (f, sh) in K[(page - 1) * n:page * n]:
             q = self.by[s]; cur = q and next(iter(q.values())).kind == 'curve'; h = [f'{c}={k.name[:22]}' for c, k in list(q.items())[:7] if k.name]; o.append(f'{s}  {f[-60:]}{" → " + sh if sh else ""}  {f"PDF 曲线 {len(q)} 条，地址写成 {s}!#1" if cur else f"{len(q)} 列"}，最长 {max([len(k.v) for k in q.values()] or [0])} 行' + (f'  [{", ".join(h)}{" …" if len(q) > 7 else ""}]' if h and not cur else ''))
         if len(K) > page * n: o.append(f'…还有 {len(K) - page * n} 张，用 page={page + 1} 看')
-        if page == 1 and self.tabs: back = {v: k for k, v in self.P.items()}; o.append(f'\nPDF 里印的表格（共 {len(self.tabs)} 张，用 read_table 读，例如 sheet="T1"）：'); o += [f'{t}  {back.get(f, f[-40:])} {place}  {len(G)} 行 × {max(map(len, G))} 列  [{" | ".join(re.sub(chr(92) + "s+", " ", c)[:18] for c in G[0] if c)[:90]}]' for t, (f, place, G) in list(self.tabs.items())[:60]]
+        if page == 1 and self.tabs: back = {v: k for k, v in self.P.items()}; o.append(f'\nPDF 和 Word 里的表格（共 {len(self.tabs)} 张，用 read_table 读，例如 sheet="T1"）：'); o += [f'{t}  {back.get(f, f[-40:])} {place}  {len(G)} 行 × {max(map(len, G))} 列  [{" | ".join(re.sub(chr(92) + "s+", " ", c)[:18] for c in G[0] if c)[:90]}]' for t, (f, place, G) in list(self.tabs.items())[:60]]
         return '\n'.join(o)
     def t_auto_check(self, kind=None):
         A = [e for e in self.base() if not kind or e['kind'] == kind]
@@ -90,20 +112,22 @@ class Bench:
         A.sort(key=lambda e: LEVEL.index(e.get('strength', '弱'))); return f'共 {len(A)} 条。“强中弱”是数字上有多不寻常，不代表有问题。\n' + '\n'.join(f"{e['id']} [{e['kind']}·{e['strength']}] {e['title']}：{e.get('sheet', '')} {e['text']}"[:520] for e in A[:45]) + (f'\n…其余 {len(A) - 45} 条用 kind 分类看' if len(A) > 45 else '')
     def t_search_paper(self, query, limit=6):
         q = [re.sub(r'\\?\s+', r'\\s*', re.escape(w.strip())) for w in str(query).split('|') if w.strip()]; o = []
-        for p, n in self.P.items():
-            for i, t in enumerate(self.text[n]):
+        for p, T in self.texts():
+            for i, t in enumerate(T):
                 e = -1
                 for m in re.finditer('|'.join(q), t, re.I):
                     if m.start() < e: continue
                     e = m.end() + 500; o.append((p, i + 1, re.sub(r'\s+', ' ', t[max(0, m.start() - 160):m.end() + 520])))
-        o.sort(key=lambda x: not re.match(r'.{0,175}(Fig|Table)', x[2])); return (f'共 {len(o)} 处：\n' + '\n\n'.join(f'{p} 第{i}页：…{t}…' for p, i, t in o[:max(1, min(int(limit), 15))])) if o else '没有找到。换个写法试试，比如 Figure 3 / Fig. 3 / Supplementary Fig。' if self.P else '这篇没有 PDF，查不了文字。'
+        o.sort(key=lambda x: not re.match(r'.{0,175}(Fig|Table)', x[2])); return (f'共 {len(o)} 处：\n' + '\n\n'.join(f'{p} 第{i}{"页" if p[0] == "P" else "段"}：…{t}…' for p, i, t in o[:max(1, min(int(limit), 15))])) if o else '没有找到。换个写法试试，比如 Figure 3 / Fig. 3 / Supplementary Fig。' if self.P or self.W or self.K else '这篇没有 PDF 和 Word 文件，查不了文字。'
+    def texts(self): return [*((p, self.text[n]) for p, n in self.P.items()), *((p, self.words[n]) for p, n in self.W.items()), *((p, self.code[n][0]) for p, n in self.K.items())]
     def _pdf(self, p):
         p = str(p).upper()
+        if p in self.W or p in self.K: raise ValueError(f'{p} 不是 PDF，没有页面图片，用 read_page 读它的文字')
         if p not in self.P: raise ValueError(f'没有 {p}。有的 PDF：{"、".join(f"{a}={b}" for a, b in self.P.items()) or "无"}')
         return self.P[p]
     def t_read_page(self, pdf, page):
-        t = self.text[self._pdf(pdf)]
-        if not 1 <= int(page) <= len(t): raise ValueError(f'只有 {len(t)} 页')
+        t = dict(self.texts()).get(str(pdf).upper()) or self.text[self._pdf(pdf)]
+        if not 1 <= int(page) <= len(t): raise ValueError(f'只有 {len(t)} {"页" if str(pdf).upper() in self.P else "段"}')
         return t[int(page) - 1][:9000] or '这一页没有文字，可能是扫描图，用 look_at_page 看。'
     def t_look_at_page(self, pdf, page, region=None):
         n = self._pdf(pdf)
@@ -129,7 +153,7 @@ class Bench:
             J = []
             for p in str(columns).upper().replace(' ', '').split(','): x, _, y = p.partition(':'); J += [j for j in range(n) if (len(x), x) <= (len(letter(j + 1)), letter(j + 1)) <= (len(y or x), y or x)]
         cell = lambda r, j: re.sub(r'\s+', ' ', r[j] or '')[:140] if j < len(r) else ''
-        return f'{s} {f} {place}，第 {a}–{b} 行，共 {len(G)} 行 {n} 列。这是从 PDF 里拆出来的，格子有可能错位；要写进结论的数，先放大原图对一遍。\n行\t' + '\t'.join(letter(j + 1) for j in J) + '\n' + '\n'.join(f'{i}\t' + '\t'.join(cell(G[i - 1], j) for j in J) for i in range(a, b + 1))
+        return f'{s} {f} {place}，第 {a}–{b} 行，共 {len(G)} 行 {n} 列。{"这是从 PDF 里拆出来的，格子有可能错位；要写进结论的数，先放大原图对一遍。" if f in self.text else ""}\n行\t' + '\t'.join(letter(j + 1) for j in J) + '\n' + '\n'.join(f'{i}\t' + '\t'.join(cell(G[i - 1], j) for j in J) for i in range(a, b + 1))
     def t_describe_columns(self, columns):
         o = []
         for a in columns[:12]:
@@ -165,7 +189,7 @@ class Bench:
             if minus:
                 M = [self.col(q)[2] for q in str(minus).split(',')]; n = min([len(v), *map(len, M)]); v = v[:n] - np.mean([q[:n] for q in M], 0); r = r[:n]; note = f'（减去 {minus} 之后）'
             q = Col(k.file, k.sheet, k.c, r, v, k.name, k.kind); q.u = k.u; C.append(q)
-        H = scan.find_all([(i, k.v[:20000]) for i, k in enumerate(C)], self.library(), log=lambda *a: None, tick=lambda f: self.tick(f, '比对随机数'))
+        H = scan.find_all([(i, k.v[:20000]) for i, k in enumerate(C)], self.library(), log=lambda *a: None, tick=lambda f: self.tick(f, '比对随机数'), groups=[] if minus else self.repeats(C))
         if not H: return f'查了 {len(C)} 列{note}，没有对上任何常用种子的随机数。注意：没对上不能证明是真的，换用少见的种子就查不到。'
         E = [self.random_ev(C, [h], note) for h in H[:40]]; return dict(text='\n'.join(f"{e['id']}：{e['text']}" for e in E), evidence=E, image=None)
     def t_calculate(self, formula, variables=None):

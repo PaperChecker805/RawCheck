@@ -2,8 +2,9 @@
 Only open copies are used. Pages behind a paywall, a login or a robot check are left to the user, with the link."""
 import html, json, os, re, shutil, threading, time, urllib.error, urllib.parse, urllib.request
 import lang
-from rawcheck.papers import refs
-DATA = {'xlsx', 'xls', 'xlsm', 'csv', 'txt', 'dat', 'tsv', 'xy', 'mat', 'fig', 'npy', 'npz', 'h5', 'hdf5', 'rds', 'rda', 'rdata', 'zip', 'rar', '7z', 'gz', 'tar', 'tgz'}
+from words import WORD, CODE
+from rawcheck.papers import refs, kinds
+DATA = {'xlsx', 'xls', 'xlsm', 'csv', 'txt', 'dat', 'tsv', 'xy', 'mat', 'fig', 'npy', 'npz', 'h5', 'hdf5', 'rds', 'rda', 'rdata', 'zip', 'rar', '7z', 'gz', 'tar', 'tgz', *WORD, *CODE}
 JUNK = re.compile(r'movie|video|audio|animation|mnist|cifar|imagenet|checkpoint|weights|\.pt\b|\.pth|\.ckpt|\bgds\b|\.gds|\.stl|firmware|environment\.ya?ml|requirements\.txt|licen[cs]e', re.I)
 UA = 'Mozilla/5.0 (compatible; rawcheck/1.0)'; _host = {}; _lock = threading.Lock()
 class Need(Exception): pass
@@ -165,7 +166,7 @@ def fetch(d, out, tick=lambda s, f=0: None, file_max=300e6, paper_max=1e9, stop=
         names.add(n.lower())
         if s > file_max or total + s > paper_max: note.append((n, u, f'太大（{s / 1e6:.0f} MB），没有自动下载')); continue
         go = lambda f: f(u, os.path.join(out, n), min(file_max, paper_max - total), lambda g, t: tick(f'下载 {i + 1}/{len(J)}：{n}', (i + (g / t if t else 0)) / len(J)))
-        try: z = go(web.save if u in via else save); total += z; files.append(dict(path=os.path.join(out, n), name=n, size=z, kind='pdf' if k == 'pdf' else 'si' if k == 'si' or e.lower() == '.pdf' else 'data', url=u))
+        try: z = go(web.save if u in via else save); total += z; files.append(dict(path=os.path.join(out, n), name=n, size=z, kind='pdf' if k == 'pdf' else 'si' if k == 'si' or e.lower() in ('.pdf', '.docx', '.docm') else kinds.by_name(n), url=u))
         except Need as x: note.append((n, u, str(x)))
         except (PermissionError, ValueError, RuntimeError) as x: names.discard(n.lower()); note.append((n, land if k == 'pdf' else u, str(x)[:120]))
         except urllib.error.HTTPError as x: note.append((n, land if k == 'pdf' else u, '要登录或订阅' if x.code in (401, 402, 403) else f'下载失败（{x.code}）'))
