@@ -24,19 +24,35 @@ class Edge:
         from rawcheck.reports import report
         exe = report.browser()
         if not exe: raise RuntimeError('没有找到 Edge 或 Chrome')
-        d = BASE['dir']; os.makedirs(d, exist_ok=True); f = os.path.join(d, 'DevToolsActivePort')
+        d = BASE['dir']; os.makedirs(d, exist_ok=True); f = os.path.join(d, 'DevToolsActivePort'); link = lambda port, path, t: websocket.create_connection(f'ws://127.0.0.1:{port}{path}', origin='http://127.0.0.1', timeout=t)
+        try: self.ws = link(*open(f).read().split('\n')[:2], 3)                            # the window is still open from before: go on with it
+        except Exception: self.ws = None
+        old = bool(self.ws)
+        if not old: self.launch(exe, d, f, link)
+        self.join(old)
+    def launch(self, exe, d, f, link):
         try: os.remove(f)
         except OSError: pass
-        self.wish(d); self.proc = subprocess.Popen([exe, f'--user-data-dir={d}', '--remote-debugging-port=0', '--remote-allow-origins=http://127.0.0.1', '--no-first-run', '--no-default-browser-check', '--disable-sync', '--start-minimized', '--window-size=1180,860', 'about:blank']); t = time.time()
+        self.wish(d); self.proc = subprocess.Popen([exe, f'--user-data-dir={d}', '--remote-debugging-port=0', '--remote-allow-origins=http://127.0.0.1', '--no-first-run', '--no-default-browser-check', '--disable-sync', '--restore-last-session', '--hide-crash-restore-bubble', '--start-minimized', '--window-size=1180,860', 'about:blank']); t = time.time()
         while time.time() - t < 20:
             try: port, path = open(f).read().split('\n')[:2]; break
             except (OSError, ValueError): time.sleep(.2)
         else: raise RuntimeError('Edge 没有打开。如果下载用的 Edge 窗口还开着，请先关掉')
-        self.ws = websocket.create_connection(f'ws://127.0.0.1:{port}{path}', origin='http://127.0.0.1', timeout=60); self.ws.settimeout(None); self.sid = None; self.live = set(); threading.Thread(target=self.listen, args=(self.ws,), daemon=True).start()
-        T = [t for t in self.cmd('Target.getTargets')['targetInfos'] if t['type'] == 'page']; self.target = T[0]['targetId'] if T else self.cmd('Target.createTarget', url='about:blank')['targetId']
+        self.ws = link(port, path, 60)
+    def join(self, old):
+        """Sign-ins that a site only keeps for one session are kept as well: the browser is told to go on where it stopped. The pages of the last time are closed."""
+        self.ws.settimeout(None); self.sid = None; self.live = set(); threading.Thread(target=self.listen, args=(self.ws,), daemon=True).start()
+        T = [t for t in self.cmd('Target.getTargets')['targetInfos'] if t['type'] == 'page']; self.target = T[0]['targetId'] if T and old else self.cmd('Target.createTarget', url='about:blank')['targetId']
+        if not old: [self.shut(t['targetId']) for t in T]
         self.sid = self.cmd('Target.attachToTarget', targetId=self.target, flatten=True)['sessionId']; self.cmd('Page.enable'); self.cmd('Network.enable'); self.shown = False
-        os.makedirs(self.box(), exist_ok=True); self.cmd('Browser.setDownloadBehavior', behavior='allowAndName', downloadPath=self.box(), eventsEnabled=True)
+        old or self.sweep(); self.cmd('Browser.setDownloadBehavior', behavior='allow', downloadPath=self.box(), eventsEnabled=True)
     def box(self): return os.path.abspath(os.path.join(BASE['dir'], 'Incoming'))             # what the user downloads in the window lands here first; the browser drops the file when the path has a forward slash
+    def sweep(self):
+        """Files keep their names in the window's own list of downloads, so they stay here until the window is opened the next time."""
+        os.makedirs(self.box(), exist_ok=True)
+        for f in os.listdir(self.box()):
+            try: os.remove(os.path.join(self.box(), f))
+            except OSError: pass
     def wish(self, d):
         """PDFs are to be downloaded, not shown in the window, and the window must not sign itself in with the Windows account and start to synchronise. These settings are those of the separate profile only."""
         f = os.path.join(d, 'Default', 'Preferences')

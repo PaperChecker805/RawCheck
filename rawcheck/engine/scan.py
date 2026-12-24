@@ -11,6 +11,7 @@ import re, threading, time
 from concurrent.futures import ThreadPoolExecutor
 import numpy as np, streams as S
 from scipy import stats
+from scipy.linalg import solve_toeplitz
 from scipy.special import betainc, betaln, gammaln
 try:                                                                   # one BLAS thread per worker, also when numpy was imported earlier
     from threadpoolctl import threadpool_limits; threadpool_limits(1, 'blas')
@@ -216,12 +217,13 @@ def alike(y, z):
     A, B = _res(y)[::w], _res(z)[::w]; return float(np.mean((A * B).sum(1) / np.sqrt(np.maximum((A * A).sum(1) * (B * B).sum(1), 1e-300))))
 def others(h, y, n=10):
     """The same comparison with the next n seeds: how alike are they? Returns [(seed, similarity, numbers)], or [] when there is no seed or the order was ignored."""
-    b = S.base(h['stream']); fam, _, s = b.rpartition(' seed ')
+    b = S.base(h['stream']); fam, _, s = b.rpartition(' seed '); m = h.get('at', slice(None))
     if not fam or h.get('how') == 'sorted': return []
+    if h.get('how') == 'filter': t, f, _, g = refit(h, y); d = np.asarray(y, float)[:len(t)] - t; return [(q, abs(float(np.corrcoef(d, w)[0, 1])), w) for q in range(int(s) + 1, int(s) + 1 + n) for w in [smooth(f'{fam} seed {q}{h["stream"][len(b):]}', h['offset'], len(t), g)]]
     a, st = h['offset'] + h['first'] * h['step'], h['step']; out = []
     for q in range(int(s) + 1, int(s) + 1 + n):
         z = np.asarray(S.get(f'{fam} seed {q}{h["stream"][len(b):]}', a + len(y) * st), float)[a::st][:len(y)]
-        if len(z) == len(y) and z.std() > 0: out.append((q, abs(alike(y, z)), z))
+        if len(z) == len(y) and z.std() > 0: out.append((q, abs(alike(y[m], z[m])), z))
     return out
 def _own(h, v):
     """The exact share c of the number before, from the rows that fit."""
@@ -260,13 +262,135 @@ def find_hidden(series, lib, groups=(), log=print, tick=lambda f: None):
             a, b = h['key']; h = dict(h, key=a, other=b, how='pair'); h['chance'] = round(h['chance'] + np.log10(len(D)), 1); h['chance'] < SURE and H.append(h)
     log(f'pairs of repeats, {len(D)} lengths, {time.time() - T:.0f} s'); return H
 
+# ---------------------------------------------------------------- numbers that were cut off at a limit, such as 0 and 100
+def free(v):
+    """Which values are not at a limit: the lowest or the highest value, if it comes twice or is 0, 1 or 100."""
+    v = np.asarray(v, float); m = np.ones(len(v), bool)
+    for e in (v.min(), v.max()):
+        if (v == e).sum() > 1 or e in (0, 1, 100): m &= v != e
+    return m
+def beyond(v, m, z, b, c):
+    """Share of the values at a limit that would have been at or beyond it without the cut."""
+    lo, hi = v == v.min(), v == v.max(); p = b * z + c; s = abs(b) * .02; bad = (~m & lo & (p > v.min() + s) & (v.min() < v.max())) & ~hi | ~m & hi & ~lo & (p < v.max() - s); return 1 - bad.sum() / max(1, (~m).sum())
+def find_cut(series, lib, groups=(), log=print):
+    """Columns of which some values stand at a limit. Only the others are compared: they have to equal constant + factor x stream, and the numbers at the limit have to lie beyond it.
+    groups: as in find_hidden. For repeats around one curve the difference of two columns is compared, without the rows in which one of them stands at a limit."""
+    T = time.time(); V = {k: np.asarray(v, float) for k, v in series}; G = []; D = {}; H = {}
+    def wanted(y, m): k = int(m.sum()); d = np.diff(y[m]); return 5 <= k < len(y) and len(np.unique(y[m])) >= max(5, .8 * k) and np.std(d) > 1e-3 * np.ptp(y[m]) and not (d >= 0).all() and not (d <= 0).all()
+    for i, v in V.items():
+        if len(v) >= 8 and np.isfinite(v).all():
+            for s in sorted({0, max(0, len(v) - W)}) if len(v) <= 5000 else (0,):
+                y = v[s:s + W]; m = free(y)
+                if wanted(y, m): G.append((i, None, s, np.pad(y, (0, W - len(y))), np.pad(m, (0, W - len(m)))))          # shorter columns: the rows that are missing do not count, so one round does for all
+    for g in groups:
+        for a, b in zip(g, g[1:]):
+            if a in V and b in V and 8 <= len(V[a]) == len(V[b]) <= W and np.isfinite(V[a]).all() and np.isfinite(V[b]).all():
+                m = free(V[a]) & free(V[b]); y = V[a] - V[b]
+                if wanted(y, m): D.setdefault((len(y), len(g)), []).append((a, b, 0, y, m))
+    near = 300
+    def look(L, w, lib, more=0.):
+        big = max(500, 200000 // len(L)); tried = np.log10(float(lib.size) * len(L)) + more; k = np.array([int(t[4].sum()) for t in L], np.float32); cut = np.maximum(.99, np.sqrt(1 - np.array([_limit(int(q), tried) for q in k])) - 2e-5).astype(np.float32); Y = np.zeros((w, len(L)), np.float32); K = np.zeros((w, len(L)), np.float32); loc = threading.local()
+        for c, (*_, y, m) in enumerate(L): q = y[m] - y[m].mean(); Y[m, c] = q / np.sqrt((q * q).sum()); K[m, c] = 1
+        K1 = K / np.sqrt(k); K2 = K * cut ** 2; K1 *= cut
+        def job(j):
+            if not hasattr(loc, 'g'): loc.g = [np.empty(big * len(L), np.float32) for _ in range(3)]
+            J = lib.jobs[j]; o = []; base = 0
+            for A, st in [(np.asarray(lib.wide[J[1]][J[2]:J[3]])[:, :near + w - 1], 1)] if J[0] == 'w' else [(lib.parts[i][3][a:a + n + (w - 1) * lib.parts[i][2]][None], lib.parts[i][2]) for i, a, n in J[1]]:
+                Z = windows(A, st, w).reshape(-1, w)
+                for q in range(0, len(Z), big):
+                    z = np.ascontiguousarray(Z[q:q + big]); r, a, d = (np.matmul(x, y, out=g[:len(z) * len(L)].reshape(len(z), len(L))) for x, y, g in zip((z, z, z * z), (Y, K1, K2), loc.g)); r *= r; a *= a; r += a; r -= d          # r > cut, without a root: r^2 > cut^2 (sum of squares - sum^2 / k)
+                    if r.max() > 0: x, y = np.nonzero(r > 0); o += [(j, base + q + int(p), int(c)) for p, c in zip(x, y)]
+                base += len(Z)
+            return o
+        with ThreadPoolExecutor(NT) as ex: C = [t for o in ex.map(job, range(len(lib.jobs))) for t in o]
+        for j, x, c in C:
+            i, two, s, y, m = L[c]; J = lib.jobs[j]; name, st, p = lib.where(J, x) if J[0] != 'w' else (f'{J[1]} seed {J[2] + x // near + J[1].startswith("SAS")}', 1, x % near); z = np.asarray(S.get(name, p + (w - 1) * st + 1), float)[p::st][:w]
+            if len(z) < w or np.ptp(z[m]) == 0: continue
+            n = min(w, len(V[i]) - s); y, m, z = y[:n], m[:n], z[:n]; r = float(np.corrcoef(z[m], y[m])[0, 1]); ch = logp(1 - min(1, r * r), int(m.sum()) - 2) + tried; b, a = np.polyfit(z[m], y[m], 1)
+            if ch < SURE and (two is not None or beyond(y, m, z, b, a) >= .8) and (i not in H or ch < H[i]['chance']): H[i] = dict(key=i, stream=name, step=st, offset=p - s * st, rows=n, first=s, last=s + n - 1, r=round(r, 7), slope=float(b), intercept=float(a), n=len(V[i]), chance=round(ch, 1), how='cut' if two is None else 'pair', at=[int(q) for q in np.nonzero(m)[0]], **({} if two is None else dict(other=two)))
+    if G: look(G, W, lib)
+    more = [(q, np.asarray(S.get(q, 6000), float)) for q in {h['stream'] for h in H.values()} if q not in dict(S.plain(2000))]
+    if more and (L := [t for t in G if t[0] not in H]): look(L, W, Library(parts=[(q, 1, x) for q, x in more]))
+    if D: B = S.plain(2000) + more
+    for (n, m), L in sorted(D.items(), key=lambda t: -len(t[1]))[:60]: look(L, n, Library(parts=[(f'{q} [lag {n}]', 1, x[n:] - x[:-n]) for q, x in B] + [(f'{q} [lag 1]', m, np.diff(x)) for q, x in B if m > 1]), np.log10(len(D)))
+    log(f'columns with a limit {len(G)}, pairs {sum(map(len, D.values()))}, {time.time() - T:.0f} s'); return list(H.values())
+
+# ---------------------------------------------------------------- random numbers that went through any smoothing or filter
+def _fit(x, a, b):
+    """log10 of the chance that b x 2 useless columns leave no more than the share x unexplained, with a x 2 degrees of freedom left"""
+    x = min(1., max(float(x), 1e-30)); p = betainc(a, b, x) if x > 1e-9 else 0; return float(np.log10(p)) if p > 1e-290 else float((a * np.log(x) - np.log(a) - betaln(a, b)) / np.log(10))
+def _band(y, unit_):
+    """What is new in each number of a smoothed column, for a filter without delay and for one that only looks back; and the frequencies that are left (0 to 1).
+    From the second differences, so the slow curve is gone. unit_: the step to which the numbers were rounded."""
+    d = y[:-2] - 2 * y[1:-1] + y[2:]; n = len(d); p = min(30, n // 8); N = 2 ** int(np.ceil(np.log2(2 * n))); s = d.std()
+    if s < 1e-300: return None
+    d = d / s; f = np.fft.rfft(d, N); r = np.fft.irfft(f * f.conj(), N)[:p + 1] / n; r[0] *= 1 + 1e-9
+    try: a = solve_toeplitz(r[:p], r[1:p + 1])
+    except np.linalg.LinAlgError: return None
+    v = r[0] - a @ r[1:]
+    if not v > 0: return None
+    A = np.fft.rfft(np.r_[1, -a], N) / np.sqrt(v); w = np.linspace(0, np.pi, N // 2 + 1); floor = (unit_ / s) ** 2 / 12 * (2 - 2 * np.cos(w)) ** 2; g = np.clip(1 - 2 * floor * np.abs(A) ** 2, 0, 1); t = np.ones(n); e = max(2, n // 20); h = .5 - .5 * np.cos(np.pi * (np.arange(e) + .5) / e); t[:e] = h; t[-e:] = h[::-1]
+    D = np.fft.rfft(d * t, N) * g; calm = lambda e: np.clip(e, -3.5 * (q := 1.4826 * np.median(np.abs(e)) + 1e-300), 3.5 * q); return calm(np.fft.irfft(D * np.abs(A), N)[:n]), calm(np.fft.irfft(D * A, N)[:n]), g, t, N          # calm: a few peaks must not decide
+def find_filtered(series, lib=None, log=print, tick=lambda f: None, top=12):
+    """Noise that was smoothed in whatever way: a Gaussian, Savitzky-Golay or low-pass filter, a spline. Such a filter only weakens some frequencies.
+    What it left is brought back to equal strength and compared with the same frequencies of the random numbers: at every place of the streams people use by habit, and at the start of all seeds."""
+    T = time.time(); X = []; H = []; same = {}; wide = {k: a for k, a in getattr(lib, 'wide', {}).items() if a.shape[1] >= 600}
+    for i, (_, v) in enumerate(series):
+        v = np.asarray(v, float)[:6000]; n = len(v)
+        if n < 80 or not np.isfinite(v).all() or len(np.unique(v)) < .2 * n or np.ptp(v) == 0: continue
+        d = np.diff(v)
+        if (d >= 0).all() or (d <= 0).all(): continue
+        h = v[:80].tobytes() + bytes([n % 251]); same.setdefault(h, []).append(i)
+        if len(same[h]) > 1: continue
+        u = np.unique(v); q = np.diff(u); q = q[q > 1e-12 * np.abs(v).max()]; q = float(np.percentile(q, 1)) if len(q) > 20 else float(q.min()) if len(q) else 0.; b = _band(v, q)
+        if b is not None and (b[2] ** 2).mean() > .02: X.append((i, v, b))
+    G = {}
+    for x in X: G.setdefault(2 ** int(np.ceil(np.log2(len(x[1]) + 3000))), []).append(x)
+    tried = np.log10(max(1, len(X)) * 2. * (len(S.PLAIN) * len(S.HIDE) * 4000 + sum(len(a) for a in wide.values()))); done = 0
+    for N, L in G.items():
+        B = S.plain(N); Z = np.stack([np.fft.rfft((x - x.mean()) / x.std(), N).astype(np.complex64) for _, x in B])
+        def job(t):
+            i, v, (e0, e1, g, tp, M) = t; n = len(e0); best = None
+            for way, e in (('zero', e0), ('back', e1)):
+                E = np.fft.rfft(e / np.sqrt((e * e).sum()), N).conj().astype(np.complex64); P = []
+                for a in range(0, len(Z), 64): c = np.abs(np.fft.irfft(Z[a:a + 64] * E, N, axis=1)[:, :N - n]); k = c.argmax(1); P += [(float(c[j, k[j]]), a + j, int(k[j])) for j in range(len(c))]
+                P = [(c, B[b][0], o, B[b][1]) for c, b, o in sorted(P, reverse=True)[:top] if c > 4]; m = min(n, 600); u = (e[:m] / np.sqrt((e[:m] ** 2).sum())).astype(np.float32); u -= u.mean()
+                for fam, a in wide.items():
+                    c = np.abs(np.asarray(a[:, 1:m + 1] if a.shape[1] > m else np.pad(a[:, 1:m], ((0, 0), (0, 1)))) @ u); c = c / (a[:50, :600].std() + 1e-9); P += [(float(c[k]), f'{fam} seed {k}', 1, None) for k in np.argpartition(-c, 4)[:4] if c[k] > 4.4]
+                df = max(4., .8 * n * float((g ** 2).mean() ** 2 / (g ** 4).mean()) - 4)
+                for _, name, o, x in P:
+                    z = (np.asarray(S.get(name, o + n), float) if x is None else x)[o:o + n]
+                    if len(z) < n: continue
+                    z = np.fft.irfft(np.fft.rfft((z - z.mean()) * tp, M) * g, M)[:n]; r = float(np.corrcoef(z, e)[0, 1]); ch = logp(1 - min(1, r * r), df) + tried
+                    if df > 40 and way == 'zero':                      # a filter that turns some frequencies round does not show in one place: each number and its neighbours together
+                        F = np.stack([np.r_[np.zeros(max(0, q)), z[max(0, -q):n - max(0, q)], np.zeros(max(0, -q))] for q in range(-10, 11)], 1); y = e - e.mean(); b_ = np.linalg.solve(F.T @ F + 1e-6 * n * np.eye(21), F.T @ y); u2 = float(((y - F @ b_) ** 2).sum() / (y @ y)); c2 = _fit(u2, (df - 22) / 2, 10.5) + tried
+                        if c2 < ch - 2: ch, r = c2, float(np.sign(r) or 1) * max(0., 1 - u2) ** .5
+                    if best is None or ch < best[0]: best = (ch, name, o, r, way)
+            return i, best
+        with ThreadPoolExecutor(NT) as ex:
+            for i, b in ex.map(job, L):
+                done += 1; tick(done / max(1, len(X)))
+                if b[0] < 2 * SURE and abs(b[3]) > .4 and alone(b[1], b[2] - 1, np.asarray(series[i][1], float)): H += [dict(key=series[k][0], stream=b[1], step=1, offset=b[2] - 1, rows=len(series[k][1]), first=0, last=len(series[k][1]) - 1, r=round(abs(b[3]), 5), slope=float(np.sign(b[3])), intercept=0., n=len(series[k][1]), chance=round(b[0], 1), how='filter', way=b[4]) for k in next(q for q in same.values() if q[0] == i)]
+    log(f'smoothed in any way: {len(X)} columns, {time.time() - T:.0f} s'); return H
+def alone(name, o, v):
+    """Smoothed random numbers of this seed explain the jitter far better than those of five other seeds do."""
+    fam, _, k = name.rpartition(' seed '); v = v[:3000]; q = [refit(dict(stream=f'{fam} seed {int(k) + j}', offset=o), v)[2] for j in range(6)]; return 1 - q[0] < (.5 if len(v) > 400 else .95) * (1 - max(q[1:]))
+def smooth(name, o, n, g):
+    """n smoothed random numbers: the filter g, centred on number o, o + 1, ... of the stream"""
+    L = len(g) // 2; z = np.asarray(S.get(name, max(0, o) + n + L + 1), float); z = z - z.mean(); at = o + np.arange(n)[:, None] + np.arange(-L, L + 1); return np.where((at >= 0) & (at < len(z)), z[np.clip(at, 0, len(z) - 1)], 0.) @ g
+def refit(h, v, width=40, slow=None):
+    """The filter of a hit, worked out from the data: (trend, smoothed random numbers, share of the jitter they explain). The first is what is left without them."""
+    v = np.asarray(v, float)[:6000]; n = len(v); L = min(width, n // 12); o = h['offset']; z = np.asarray(S.get(h['stream'], max(0, o) + n + L + 1), float); z = z - z.mean(); at = o + np.arange(n)[:, None] + np.arange(-L, L + 1); ok = (at >= 0) & (at < len(z)); Z = np.where(ok, z[np.clip(at, 0, len(z) - 1)], 0.)
+    k = slow or max(4, n // 60); C = np.cos(np.outer(np.arange(n) + .5, np.arange(k)) * np.pi / n); M = np.column_stack([C, Z]); b = np.linalg.lstsq(M, v, rcond=None)[0]; f = Z @ b[k:]; t = C @ b[:k]; res = v - t - f; base = v - C @ np.linalg.lstsq(C, v, rcond=None)[0]; return t, f, 1 - float((res @ res) / max(base @ base, 1e-300)), b[k:]
+
 def find_all(series, lib=None, log=print, tick=lambda f: None, groups=()):
     """series: [(key, values)] with unique keys. Every search in turn; one hit per column, the most certain one. groups: lists of keys that may be repeats of each other."""
     lib = lib or Library(); P = [(i, np.asarray(v, float)) for i, (_, v) in enumerate(series)]; R = [dict(h, how='in order') for h in find(P, lib, log=log, tick=lambda f: tick(f * .7))]; tick(.7); R += find_short(P, lib, log); tick(.72)
     done = {h['key'] for h in R}; R += find_sorted([p for p in P if p[0] not in done], lib, log); done = {h['key'] for h in R}; tick(.74); n = {k: i for i, (k, _) in enumerate(series)}
     loose = {h['key']: h for h in R if h['how'] == 'in order' and h['r'] < .98}                                       # half a match: perhaps the numbers were smoothed a little
-    X = find_hidden([p for p in P if (p[0] not in done or p[0] in loose) and np.isfinite(p[1]).all()], lib, [[n[k] for k in g if k in n] for g in groups], log, lambda f: tick(.74 + .24 * f))
-    R += [h for h in X if h['key'] not in loose or h['chance'] < loose[h['key']]['chance'] - 3]; better = {h['key'] for h in R if h['how'] in ('back', 'mean', 'pair')}; R = [h for h in R if h['how'] != 'in order' or h['key'] not in better]
+    X = find_hidden([p for p in P if (p[0] not in done or p[0] in loose) and np.isfinite(p[1]).all()], lib, [[n[k] for k in g if k in n] for g in groups], log, lambda f: tick(.74 + .16 * f)); done |= {h['key'] for h in X if h['key'] not in loose}; rest = [p for p in P if p[0] not in done and np.isfinite(p[1]).all()]; near = [[n[k] for k in g if k in n] for g in groups]
+    X += find_cut([p for p in rest if p[0] not in loose], lib, near, log); tick(.93); got = {h['key'] for h in X}; X += find_filtered([p for p in rest if p[0] not in got], lib, log, lambda f: tick(.93 + .06 * f))
+    R += [h for h in X if h['key'] not in loose or h['chance'] < loose[h['key']]['chance'] - 3]; better = {h['key'] for h in R if h['how'] in ('back', 'mean', 'pair', 'filter')}; R = [h for h in R if h['how'] != 'in order' or h['key'] not in better]
     return sorted([dict(h, key=series[h['key']][0], **({'other': series[h['other']][0]} if 'other' in h else {})) for h in R], key=lambda h: h['chance'])
 
 _RU = {}

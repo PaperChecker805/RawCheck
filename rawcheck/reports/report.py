@@ -123,7 +123,7 @@ FORM = dict(
  other='用中文写，结构：论文信息；反映的问题（逐条，含位置和核对方法）；论文的说法；影响；请求；附件。落款“一位读者”。')
 def chosen(pid):
     """Confirmed findings that go into a letter. Slips of the pen are left out when there is something serious."""
-    F = store.rows("select id, level from findings where paper=? and withdrawn='' and mine='yes' order by level, id", pid); return [f['id'] for f in F if f['level'] != '三级'] or [f['id'] for f in F]
+    F = store.rows("select id, level from findings where paper=? and withdrawn='' and mine='yes' order by instr('一二三', substr(level, 1, 1)), id", pid); return [f['id'] for f in F if f['level'] != '三级'] or [f['id'] for f in F]
 def auto(pid, force=False):
     """Once everything about a paper has been checked by the user, have the letters drafted."""
     p = store.paper(pid)

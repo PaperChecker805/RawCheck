@@ -11,6 +11,8 @@ RawCheck does the arithmetic. You read the paper and judge. The user decides.
 
 Run `rawcheck version`. If the command is missing, try `%USERPROFILE%\.rawcheck\bin\rawcheck.exe`: a terminal that was open during the installation does not find the short name yet. If that is missing too, tell the user, and with their agreement follow https://paperchecker805.github.io/RawCheck/install.txt . RawCheck runs on 64-bit Windows only.
 
+`rawcheck config` lists the settings, which the window shares; `rawcheck config <name> <value>` changes one. Change them only when the user asks.
+
 ## Steps
 
 1. `rawcheck guide` prints how to investigate, what counts as normal, and how to grade a finding. Read it before your first paper and follow it.
@@ -24,6 +26,8 @@ Run `rawcheck version`. If the command is missing, try `%USERPROFILE%\.rawcheck\
 ```json
 {"title": "...", "level": "2", "what": "...", "where": "file, sheet, cells", "evidence": ["E3"], "paper_says": "...", "other_explanation": "...", "affects": "...", "ask_author": "..."}
 ```
+
+   RawCheck draws a comparison figure for every finding and prints what is on it. That is usually enough. To arrange it yourself, add `"figure"`, a list of up to four charts, for example `[{"draw": "位置", "a": "S3!B10:B90", "b": "S3!B200:B280"}, {"draw": "重叠", "a": "S3!B10:B90", "b": "S3!B200:B280", "title": "..."}]`. `rawcheck tools record_finding` lists the kinds. A normal case for comparison (`"draw": "曲线"`) often says more than another repeat.
 
 Level 1: cannot be explained and affects a conclusion. Level 2: clearly odd, but could be a paste error or something left unsaid. Level 3: a slip with little effect. When in doubt, take the milder one.
 

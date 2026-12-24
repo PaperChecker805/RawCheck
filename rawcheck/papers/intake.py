@@ -31,7 +31,7 @@ def free(d, n):
 
 
 class Desk:
-    def __init__(self): self.pid = 0; self.row = []; self.at = 0; self.auto = self.goal = False; self.tried = set(); self.saves = 0; self.live = {}; self.got = []; self.said = ''; self.due = {}; self.last = 0.; self.looked = self.peeked = 0.; self.seen = None; self.shown = set(); self.lock = threading.RLock()
+    def __init__(self): self.pid = 0; self.row = []; self.at = 0; self.auto = self.goal = False; self.tried = set(); self.saves = 0; self.live = {}; self.got = []; self.said = ''; self.due = {}; self.came = {}; self.last = 0.; self.looked = self.peeked = 0.; self.seen = None; self.shown = set(); self.lock = threading.RLock()
     # ---------------------------------------------------------------- what the page asks for
     def open(self, pid, row=None):
         """Show this paper in the window. row: go on with the next one of these when its article has arrived."""
@@ -79,15 +79,26 @@ class Desk:
         elif k == 'inProgress' and g in self.live: t = x.get('totalBytes') or 0; self.live[g][1] = min(1, (x.get('receivedBytes') or 0) / t) if t else 0
         elif k == 'canceled': self.live.pop(g, None)
         elif k == 'completed':
-            n = (self.live.pop(g, None) or ['file'])[0]; f = os.path.join(E.box(), g); self.last = time.time()
-            if os.path.exists(f): self.take(self.pid, f, n)
+            n = (self.live.pop(g, None) or ['file'])[0]; f = self.landed(x, n); self.last = time.time()
+            if f:                                                                        # a second name for the same file: the one in the list of downloads stays where it is
+                q = free(E.box(), 'in_' + re.sub(r'\W', '', str(g))[:12] + os.path.splitext(n)[1])
+                try: os.link(f, q)
+                except OSError: shutil.copy2(f, q)
+                self.take(self.pid, q, n)
+            else: self.tell(f'{n} 下载完了，但没有找到这个文件。请再点一次下载')
         elif k == 'gone': self.live.clear(); self.pid and self.stop('浏览器窗口关掉了')
         store.REV[0] += 1
+    def landed(self, x, n):
+        """Where the browser put a finished download. Newer versions say so; otherwise it is the latest file of that name."""
+        f = x.get('filePath') or ''
+        if f and os.path.isfile(f): return f
+        b, e = os.path.splitext(n); L = [os.path.join(E.box(), q) for q in os.listdir(E.box()) if q.lower().endswith(e.lower()) and q.startswith(b[:60]) and not q.endswith('.crdownload')]; return max(L, key=os.path.getmtime, default='')
     def take(self, pid, f, n, by=''):
         """One file from the window. It is moved to the paper, or kept aside when it looks like another paper's."""
         p = store.paper(pid) if pid else None; ext = n.lower().rsplit('.', 1)[-1]
         with open(f, 'rb') as h: head = h.read(1024)
         if b'%PDF' in head and ext != 'pdf': n += '.pdf'; ext = 'pdf'                        # some sites give the file no proper name
+        if not f.lower().endswith('.' + ext): q = free(os.path.dirname(f), os.path.basename(f) + '.' + ext); os.replace(f, q); f = q         # what is inside is read according to the ending of the name
         if not p: os.remove(f); self.tell(f'收到 {n}，但不知道是哪一篇的，没有放进来。请先在工作台里打开那一篇'); return
         d = folder(p)
         if ext not in kinds.USE: q = free(d, n); shutil.move(f, q); store.event(pid, 'note', f'从浏览器窗口收到 {n}。这种文件程序读不了，放在论文的文件夹里，没有拿来查。'); self.got.append(n); return
@@ -102,7 +113,7 @@ class Desk:
             m = json.loads(p['meta'] or '{}'); m.setdefault('hold', []).append(dict(path=q, name=n, kind=k, top=re.sub(r'\s+', ' ', ' '.join(T))[:160])); store.put(pid, meta=json.dumps(m, ensure_ascii=False)); self.tell(f'{n} 里没有找到这篇的 DOI 和标题，先放在一边，请你确认'); return
         self.keep(pid, q, n, k, by)
     def keep(self, pid, q, n, k, by=''):
-        store.run('insert into files(paper, path, name, size, kind) values(?,?,?,?,?)', pid, q, n, os.path.getsize(q), k); kinds.update(pid); self.got.append(n); self.due[pid] = time.time(); self.last = time.time(); self.tell('')
+        store.run('insert into files(paper, path, name, size, kind) values(?,?,?,?,?)', pid, q, n, os.path.getsize(q), k); kinds.update(pid); self.got.append(n); self.due[pid] = time.time(); self.came.setdefault(pid, []).append(n); self.last = time.time(); self.tell('')
         store.event(pid, 'note', f'{"用你登录过的窗口自动拿到" if by else "从浏览器窗口收到"}：{n}（{dict(pdf="论文正文", si="补充材料", data="数据", code="脚本或说明")[k]}）。')
     def decide(self, pid, at, yes, kind=''):
         """The user says whether a file that was put aside belongs to the paper."""
@@ -117,10 +128,10 @@ class Desk:
         for i, t in list(self.due.items()):                                               # check again once nothing more is coming
             if now - t < QUIET or i == self.pid and (self.live or now - self.last < QUIET): continue
             p = store.paper(i)
-            if not p: self.due.pop(i); continue
+            if not p: self.due.pop(i); self.came.pop(i, None); continue
             if i in runner.Q.run or i in runner.Q.seek: continue                          # wait for the check that is running
-            self.due.pop(i)
-            if p['status'] not in ('wait', 'seek', 'find') or p['auto']: runner.renew(i); store.put(i, status='wait', note='', step='', sort=now); runner.Q.wake.set()
+            self.due.pop(i); came = self.came.pop(i, [])
+            if p['status'] not in ('wait', 'seek', 'find') or p['auto']: runner.renew(i, came); store.put(i, status='wait', note='', step='', sort=now); runner.Q.wake.set()
         if not self.pid: return
         p = store.paper(self.pid)
         if not p: self.stop(); return

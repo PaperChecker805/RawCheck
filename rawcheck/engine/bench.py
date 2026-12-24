@@ -13,12 +13,15 @@ class Bench:
     def __init__(self, paths, tick=lambda f, s: None, start=0, state=None):
         self.n = start; self.tick = tick; self.lib = None; self.tmp = tempfile.mkdtemp(prefix='wb_', dir=os.environ.get('WB_TMP') or None); loader.NOTES.clear()
         self.cols, self.printed, self.text, self.pdf, self.bad, self.words, self.code = loader.load(paths, self.tmp, tick); self.notes = dict(loader.NOTES); self.cols = checks.drop_repeats(self.cols); self.sheets = {}; self.by = defaultdict(dict); num = {}
-        for k in self.cols:
-            g = (k.file, k.sheet)
-            if g not in num: num[g] = f'S{len(num) + 1}'; self.sheets[num[g]] = g
-            s = num[g]; key = letter(k.c) if k.kind != 'curve' else f'#{len(self.by[s]) + 1}'; self.by[s][key] = k; k.u = (s, key)
-        for g in self.notes:
-            if g not in num and self.notes[g]: num[g] = f'S{len(num) + 1}'; self.sheets[num[g]] = g
+        late = set((state or {}).get('late') or ())                                      # files that came later: their tables are numbered after all the others, so that S3 stays the same table
+        for turn in (False, True) if late else (False,):
+            for k in self.cols:
+                g = (k.file, k.sheet)
+                if (k.file in late) != turn: continue
+                if g not in num: num[g] = f'S{len(num) + 1}'; self.sheets[num[g]] = g
+                s = num[g]; key = letter(k.c) if k.kind != 'curve' else f'#{len(self.by[s]) + 1}'; self.by[s][key] = k; k.u = (s, key)
+            for g in self.notes:
+                if (g[0] in late) == turn and g not in num and self.notes[g]: num[g] = f'S{len(num) + 1}'; self.sheets[num[g]] = g
         self.tabs = {f'T{i + 1}': t for i, t in enumerate(self.printed)}
         self.W = {f'W{i + 1}': n for i, n in enumerate(self.words)}; self.K = {f'C{i + 1}': n for i, n in enumerate(sorted(self.code, key=lambda n: (not self.code[n][1], n)))}      # Word files; scripts, those that draw random numbers first
         self.P = {f'P{i + 1}': n for i, n in enumerate(self.text)}; self.auto = (state or {}).get('auto'); self.addr = {id(k): '%s!%s' % k.u for k in self.cols}
@@ -41,9 +44,12 @@ class Bench:
     def library(self):
         if self.lib is None: self.lib = scan.Library(tick=lambda f: self.tick(f, '准备随机数表'))
         return self.lib
-    def base(self):
-        if self.auto is not None: return self.auto
-        out = []; on = set((os.environ.get('WB_CHECKS') or 'rng,copy,scale,rep,typed,curve').split(',')); lib = self.library() if 'rng' in on else None; C = [k for k in self.cols if len(k.v) >= 6 and np.ptp(k.v) > 0]; keep = {id(k): k.u for k in self.cols}
+    def base(self, only=None, fresh=False):
+        """only: names of files that came later. They are compared, and what is known about the others stays. fresh: forget what is known."""
+        if fresh: self.auto = None
+        if self.auto is not None and not only: return self.auto
+        new = self.auto is not None and set(only); mine = lambda f: not new or f in new or f.split(' / ')[0] in new
+        out = []; on = set((os.environ.get('WB_CHECKS') or 'rng,copy,scale,rep,typed,curve').split(',')); lib = self.library() if 'rng' in on else None; C = [k for k in self.cols if mine(k.file) and len(k.v) >= 6 and np.ptp(k.v) > 0]; keep = {id(k): k.u for k in self.cols}
         t0 = time.time()
         def left(f):                                                                      # say how long it will take when it takes long
             s = (time.time() - t0) / f * (1 - f) if f > .04 else 0; self.tick(f, f'比对随机数，还要约 {round(s / 60)} 分钟' if s > 90 else '比对随机数')
@@ -51,13 +57,13 @@ class Bench:
         G = defaultdict(list)
         for h in H: G[(C[h['key']].file, C[h['key']].sheet, h['stream'], h['how'] in ('back', 'mean', 'pair') and h['how'])].append(h)
         for (f, s, name, _), L in sorted(G.items(), key=lambda t: min(h['chance'] for h in t[1]))[:60]: out.append(self.random_ev(C, L))
-        for c, n in list(self.K.items())[:40] if 'rng' in on else []:
+        for c, n in [x for x in self.K.items() if mine(x[1])][:40] if 'rng' in on else []:
             hit = self.code[n][1]
             if hit: out.append(self.ev('脚本', '画图或导出数据的脚本里用到了随机数', f'{c} {n[-80:]}：' + '；'.join(f'第 {i} 行 {t}' for i, t in hit[:8]) + (f'；还有 {len(hit) - 8} 行' if len(hit) > 8 else '') + '。模拟、训练模型、把散点左右错开都会用到随机数，那是正常的。要看这段代码画的是哪张图，论文说那是实测还是模拟。', strength='弱', file=n, sheet='', loc=c, mode='none'))
-        self.tick(.9, '查复制、倍数和手打痕迹'); F = checks.run(self.cols, self.printed, on=on); back = {(k.file, k.sheet): keep[id(k)][0] for k in self.cols}
+        self.tick(.9, '查复制、倍数和手打痕迹'); F = checks.run([k for k in self.cols if mine(k.file)], [t for t in self.printed if mine(t[0])], on=on); back = {(k.file, k.sheet): keep[id(k)][0] for k in self.cols}
         for h in F: out.append(self.ev(h['kind'], h['title'], f"{back.get((h['file'], h['sheet']), '')} {h['loc']}。{h['detail']}", h['plots'], strength=h['level'], file=h['file'], sheet=h['sheet'], loc=h['loc'], mode=h['mode'], marks=h.get('marks'), shift=h.get('shift')))
         for k in self.cols: k.u = keep[id(k)]
-        self.auto = out; return out
+        self.auto = [*self.auto, *out] if new else out; return out
     def repeats(self, C):
         """Neighbouring columns with the same rows: they may be repeats of one measurement. Lists of positions in C."""
         out = []; run = []
@@ -73,15 +79,24 @@ class Bench:
         if srt: y, z = np.sort(y), np.sort(z)[::-1 if h['slope'] < 0 else 1]
         r = y - h['slope'] * z; w = min(9, n // 3) | 1; base = np.full(n, r.mean()) if n < 24 or srt else np.convolve(np.pad(r, w // 2, 'edge'), np.ones(w) / w, 'valid'); m = min(n, 160); x = [int(q) for q in (range(1, m + 1) if srt else at[a:a + m])]; line = lambda name, q, **o: dict(name=name, x=x, y=[short(p) for p in q[:m]], **o)
         two = C[h['other']] if how == 'pair' else None; where = f'{sheet}!{c}（{k.name or "无列名"}）' + (f'和 {place(two)[0]}!{place(two)[1]}（{two.name or "无列名"}）' if two else '') + f'第 {int(at[a])}–{int(at[a + n - 1])} 行{note}'
-        t = lang.match(where, stream, i0 + 1, st, srt, n, h['r'], h['slope']) if how not in ('back', 'mean', 'pair') else lang.worked(how, where, stream, i0 + 1, n, h['r'], h.get('c', 0), h.get('k', 0))
+        O = scan.others(h, v if how == 'filter' else y); sel = h.get('at')
+        if how == 'filter': fit, z, share, _ = scan.refit(h, v); y, n = y[:len(z)], len(z); base = fit; h = dict(h, slope=1., r=share ** .5); m = min(n, 160); x = x[:m]; t = lang.filtered(where, stream, max(i0, 0) + 1, n, share)
+        elif how == 'cut': base = np.full(n, h['intercept']); t = lang.cut(where, stream, i0 + 1, len(sel), n - len(sel), h['r'], [short(e) for e in sorted({y.min(), y.max()}) if (y == e).sum() > 1])
+        else: t = lang.match(where, stream, i0 + 1, st, srt, n, h['r'], h['slope']) if how not in ('back', 'mean', 'pair') else lang.worked(how, where, stream, i0 + 1, len(sel or z), h['r'], h.get('c', 0), h.get('k', 0))
+        if how == 'pair' and sel: t += lang.left_out(n - len(sel)); y, z, base = y[sel], z[sel], np.full(len(sel), h['intercept']); O = [(q, r_, w_[sel]) for q, r_, w_ in O]; m = min(len(sel), 160); x = [int(q) for q in np.asarray(at)[a:a + n][sel][:m]]
+        back = lambda q: np.clip(base + h['slope'] * q, y.min(), y.max()) if how == 'cut' else base + h['slope'] * q
         if '[skip' in h['stream']: t += '程序在这之前还抽过别的随机数，所以整串要错开一点才对得上。'
-        P = [line({'back': '相邻两个数相减以后' if h.get('c') == 1 else '减掉上一处的影响以后', 'mean': '论文里相邻两个数的差', 'pair': '论文里两列的差'}.get(how, '论文里的数'), y), line('平滑的曲线 + 随机数', base + h['slope'] * z)]
-        if O := scan.others(h, y): t += lang.swap(O[0][0], [q[1] for q in O], len(O)); q = O[0][2]; P.append(line(f'换成种子 {O[0][0]}', base + h['slope'] * q, control=True))
-        weak = h['chance'] > FIRM; t += lang.luck(h['chance'], FIRM) + '。' + ('真的随机数通常对得准得多，只凭这一条不能下结论。' if weak else '')
+        P = [line({'back': '相邻两个数相减以后' if h.get('c') == 1 else '减掉上一处的影响以后', 'mean': '论文里相邻两个数的差', 'pair': '论文里两列的差'}.get(how, '论文里的数'), y), line('拟合曲线 + 随机数', back(z))]
+        if O: t += lang.swap(O[0][0], [q[1] for q in O], len(O)); q = O[0][2]; P.append(line(f'换成种子 {O[0][0]}', back(q), control=True))
+        firm = -25 if how == 'filter' else FIRM; weak = h['chance'] > firm; t += lang.luck(h['chance'], firm) + '。' + ('真的随机数通常对得准得多，只凭这一条不能下结论。' if weak else '')
         try: scripts = replay.scripts(h, k.v, f'{k.file} {k.sheet} {c}', None if two is None else two.v) if len(v) <= 20000 else {}
         except KeyError: scripts = {}
         if len(L) > 1: t += '同一张表里对上同一串的还有：' + '；'.join(f'{place(C[q["key"]])[1]} 列第 {q["offset"] + q["first"] * q["step"] + 1} 个数起，{q["rows"]} 个' for q in L[1:45]) + '。'
-        return self.ev('随机数', f'和 {stream} 的随机数{"有点像" if weak else "对上"}', t, P, strength='中' if weak else '强', file=k.file, sheet=k.sheet, loc=f'{sheet}!{c}', mode='overlay', scripts=scripts)
+        return self.ev('随机数', f'和 {stream} 的随机数{"有点像" if weak else "对上"}', t, P, strength='中' if weak else '强', file=k.file, sheet=k.sheet, loc=f'{sheet}!{c}', mode='overlay', scripts=scripts, how=how, n=len(y))
+    def t_figure(self, evidence=(), ask=None):
+        """The comparison figure of a finding. Not a tool of the AI: the program calls it after record_finding, with what the AI asked for."""
+        import figure
+        f, bad = figure.asked(self, evidence, ask) if ask else (None, []); own = f is not None; f = f or figure.draw(self, evidence); return dict(text=('；'.join(bad) + '。' if bad else '') + (('对照图已画好：' if own or not ask else '改用自动画的：') + '；'.join(f'{"ABCD"[i]} {p["t"]}' for i, p in enumerate(f['panels'])) + '。' if f else ''), evidence=[], image=None, figure=f)
     # -------------------------------------------------- tools: each returns dict(text, evidence=[...], image=bytes or None)
     def call(self, name, a):
         try: r = getattr(self, 't_' + name)(**{k: v for k, v in (a or {}).items() if v not in (None, '')})

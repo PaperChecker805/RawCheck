@@ -1,5 +1,5 @@
 """RawCheck: local web page, investigators and state in one program."""
-import base64, json, multiprocessing, os, re, secrets, socket, subprocess, sys, threading, time, traceback, urllib.parse, urllib.request, webbrowser
+import base64, json, multiprocessing, os, re, secrets, shutil, socket, subprocess, sys, threading, time, traceback, urllib.parse, urllib.request, webbrowser
 from flask import Flask, Response, abort, jsonify, request, send_file
 import lang
 from rawcheck import ROOT, store, folders, news, tray
@@ -17,7 +17,7 @@ def system():
     except Exception: return 'en'
 def wanted(): v = store.get('lang', 'auto'); return v if v in ('zh', 'en') else system()
 if sys.stdout is None: sys.stdout = sys.stderr = open(os.devnull, 'w')                     # a windowed exe has no console
-app = Flask(__name__, static_folder=None); TOKEN = secrets.token_urlsafe(24); PORT = 0; BEAT = [time.time() + 60]; SEEN = [0]; GOTO = [0, 0]; OUTSIDE = set()      # last request; last sign of a window; papers used from the command line
+app = Flask(__name__, static_folder=None); TOKEN = os.environ.get('WB_TOKEN') or secrets.token_urlsafe(24); PORT = 0; BEAT = [time.time() + 60]; SEEN = [0]; GOTO = [0, 0]; OUTSIDE = set()      # last request; last sign of a window; papers used from the command line
 
 @app.before_request
 def guard():                                                                          # other web pages must not be able to talk to this server
@@ -35,40 +35,52 @@ def index(): return Response(open(os.path.join(ROOT, 'web', 'index.html'), encod
 def web(p): f = os.path.normpath(os.path.join(ROOT, 'web', p)); return send_file(f) if f.startswith(os.path.join(ROOT, 'web')) and os.path.isfile(f) else abort(404)
 
 # ---------------------------------------------------------------- state
-LIGHT = 'id, title, doi, added, status, step, progress, note, verdict, level, engine, tokens, cost, seen, sort, batch, journal, year, mode, lack'
+LIGHT = 'id, title, doi, added, status, step, progress, note, verdict, level, engine, tokens, cost, seen, sort, batch, journal, year, date, mode, lack, did'
 @app.get('/api/state')
 def state():
     if 'rev' in request.args: SEEN[0] = time.time()                                    # only the page asks like this
     if request.args.get('rev') == str(store.REV[0]): return jsonify(rev=store.REV[0])
-    book.changed() and book.load(); P = store.rows(f'select {LIGHT} from papers where id>0 order by id desc'); n = {r['paper']: r for r in store.rows("select paper, count(*) n, sum(mine='') open from findings where withdrawn='' group by paper")}; f = {r['paper']: r['n'] for r in store.rows('select paper, count(*) n from files group by paper')}
+    book.changed() and book.load(); P = store.rows(f"select {LIGHT}, (select max(at) from events where paper=papers.id and kind='summary') done, (select max(at) from events where paper=papers.id) last, case when status='basic' then (length(auto)-length(replace(auto,'\"strength\": \"强\"','')))/15 else 0 end hot, case when status='basic' then (length(auto)-length(replace(auto,'\"strength\": \"中\"','')))/15 else 0 end warm from papers where id>0 order by id desc"); n = {r['paper']: r for r in store.rows("select paper, count(*) n, sum(mine='') open from findings where withdrawn='' group by paper")}; f = {r['paper']: r['n'] for r in store.rows('select paper, count(*) n from files group by paper')}
     for p in P: p['findings'] = n.get(p['id'], {}).get('n', 0); p['open'] = n.get(p['id'], {}).get('open', 0) or 0; p['files'] = f.get(p['id'], 0)
     W = {r['paper']: r for r in store.rows("select paper, count(*) n, sum(status in ('sent','answered','closed')) sent, sum(status='draft') draft from reports group by paper")}
     for p in P: w = W.get(p['id'], {}); p['sent'] = w.get('sent', 0) or 0; p['draft'] = w.get('draft', 0) or 0
     return jsonify(rev=store.REV[0], papers=P, batches=store.rows('select id, name, created, mode, done, report from batches order by id desc'), due=store.one("select count(*) n from reports where status='sent' and next>0 and next<?", time.time())['n'], now=list(Q.run), paused=bool(store.get('paused', False)), engine=store.get('engine', ''), version=VERSION, desk=intake.DESK.state(), goto=GOTO, news=news.found())
-ASKED = set(); LOOKED = set()
+ASKED = set(); LOOKED = set(); DRAWN = set()
 @app.get('/api/corr/<int:i>')
 def corr(i):
     from rawcheck.papers import authors, refs; c = json.loads((store.paper(i) or abort(404))['meta'] or '{}').get('corr') or {}; f = store.one('select path from files where paper=? and name=?', i, c.get('file') or '') or abort(404)
     with refs.PDF: return Response(authors.picture(f['path'], c['page'], c['quote']), mimetype='image/png')
 @app.get('/api/paper/<int:i>')
 def paper(i):
-    p = store.paper(i) or abort(404); a = int(request.args.get('after', 0)); E = store.rows('select * from events where paper=? and id>=? order by id', i, a); [e.update(data=json.loads(e['data'])) for e in E]; F = store.rows('select * from findings where paper=? order by level, id', i); [f.update(body=json.loads(f['body']), evidence=json.loads(f['evidence'])) for f in F]
+    p = store.paper(i) or abort(404); a = int(request.args.get('after', 0)); E = store.rows('select * from events where paper=? and id>=? order by id', i, a); [e.update(data=json.loads(e['data'])) for e in E]; F = store.rows('select * from findings where paper=? order by instr(\'一二三\', substr(level, 1, 1)), id', i); [f.update(body=json.loads(f['body']), evidence=json.loads(f['evidence']), fig=lang.figure(json.loads(f['fig'] or 'null')), nofig=not f['fig']) for f in F]
+    if i not in DRAWN and p['status'] in ('yours', 'bad', 'fine') and any(f['nofig'] and not f['withdrawn'] for f in F): DRAWN.add(i); threading.Thread(target=runner.figures, args=(i,), daemon=True).start()          # findings from before there were figures
     for k in ('history', 'session', 'auto'): p.pop(k)
     codes = store.codes(p, ' '.join([p['summary'] or '', *(f['title'] + ' ' + ' '.join(map(str, f['body'].values())) for f in F)]))
-    for k in ('meta', 'got', 'usage'): p[k] = json.loads(p[k] or '{}')
+    for k in ('meta', 'got', 'usage', 'used'): p[k] = json.loads(p[k] or '{}')
     if p['doi'] and 'people' not in p['meta'] and i not in ASKED and p['status'] not in ('seek', 'find'): ASKED.add(i); threading.Thread(target=runner.who, args=(i, p['doi']), daemon=True).start()      # papers from before authors were kept
     if p['meta'].get('people') and 'corr' not in p['meta'] and i not in LOOKED and p['status'] not in ('seek', 'find', 'nofile', 'read'): LOOKED.add(i); threading.Thread(target=runner.corr, args=(i,), daemon=True).start()
     p['meta'].pop('names', None); p['codes'] = codes; p['have'] = kinds.count(i); p['people'], p['orgs'] = report.people(p['meta']); p['meta'].pop('people', None)
     return jsonify(paper=p, events=E, findings=F, files=store.rows('select name, path, size from files where paper=? order by name', i), auto=[lang.evidence(e) for e in store.rows('select id, kind, title, text, data from evidence where paper=? order by cast(substr(id,2) as integer)', i)] if request.args.get('auto') else None, asks=[q for x, q in Q.asks if x == i])
 @app.get('/api/evidence/<int:i>/<e>')
 def evidence(i, e): r = store.one('select * from evidence where paper=? and id=?', i, e) or abort(404); d = json.loads(r.pop('data')); return jsonify(lang.evidence({**r, **{k: v for k, v in d.items() if k not in r}}))
+@app.get('/api/pic/<int:i>/<e>/<int:n>')
+def pic(i, e, n):                                                                    # a picture kept as evidence: a figure of the paper, or one drawn by hand
+    r = store.one('select data from evidence where paper=? and id=?', i, e) or abort(404); f = summary.pic_file((json.loads(r['data']).get('pics') or [])[n:n + 1]); return send_file(f, max_age=3600) if f else abort(404)
 @app.post('/api/paper/<int:i>/<act>')
 def act(i, act):
     p = store.paper(i) or abort(404); b = request.get_json(silent=True) or {}
     if act == 'start':
         if i in Q.run or i in Q.seek: abort(409, '正在查')
         if b.get('again'): store.run('delete from findings where paper=?', i); store.run('delete from events where paper=?', i); store.put(i, session='', history='', summary='', verdict='', level='', tokens=0, cost=0, usage='{}'); b.get('all') and (store.put(i, auto=''), store.run('delete from evidence where paper=?', i))
-        store.put(i, status='wait' if store.one('select 1 from files where paper=?', i) else 'seek', step='', note='', sort=time.time() if not b.get('first') else 0, **({'mode': 'all'} if b.get('ai') or b.get('again') else {}), **({'link': str(b['extra'])[:2000]} if 'extra' in b else {})); Q.wake.set()
+        store.put(i, status='wait' if store.one('select 1 from files where paper=?', i) else 'seek', step='', note='', **({'meta': json.dumps({**json.loads(p['meta'] or '{}'), **({'by': {k: str(b.get(k) or '')[:80] for k in ('engine', 'model', 'effort')}} if b.get('engine') in ('api', 'claude', 'codex') else {}), **({'look': True} if b.get('look') else {})}, ensure_ascii=False)} if b.get('engine') or b.get('look') else {}), sort=time.time() if not b.get('first') else 0, **({'mode': 'all'} if b.get('ai') or b.get('again') else {}), **({'link': str(b['extra'])[:2000]} if 'extra' in b else {})); Q.wake.set()
+    elif act == 'more':                                                                # more time for the basic checks; the AI only when the user wants it
+        i in Q.run and abort(409, '正在查'); store.one('select 1 from files where paper=?', i) or abort(400, '这篇还没有文件'); m = json.loads(p['meta'] or '{}'); m.pop('stuck', None); m['minutes'] = max(0, min(6000, int(b.get('minutes') or 0)))
+        store.put(i, meta=json.dumps(m, ensure_ascii=False), mode='all' if b.get('ai') else 'base', status='wait', step='', note='', sort=time.time()); Q.wake.set()
+    elif act == 'big':
+        i in Q.run and abort(409, '正在查'); U = set(b.get('urls') or []); L = [x for x in json.loads(p['got'] or '{}').get('notes') or [] if x[1] in U]; L or abort(400, '没有选文件'); need = sum(float(x[1]) for x in (re.search(r'(\d+) MB', y[2]) and (0, re.search(r'(\d+) MB', y[2])[1]) or (0, 0) for y in L)) * 1e6; free = shutil.disk_usage(runner.BASE['data']).free
+        free < need * 1.5 + 2e9 and abort(400, f'硬盘不够：要下载 {need / 1e9:.1f} GB，只剩 {free / 1e9:.1f} GB')
+        with Q.lock: i in Q.seek and abort(409, '正在下载'); Q.seek.add(i)
+        store.put(i, status='find', step='准备下载', progress=0); threading.Thread(target=runner.big, args=(i, U, dict(status=p['status'], note=p['note'])), daemon=True).start()
     elif act == 'stop': Q.halt(i)
     elif act == 'find':                                                                # confirm a guessed DOI, type another one, or look again
         i in Q.run and abort(409, '正在查'); m = json.loads(p['meta'] or '{}'); d = refs.doi(b.get('doi', '')) if b.get('doi') else p['doi']
@@ -85,7 +97,7 @@ def act(i, act):
     elif act == 'hold': intake.DESK.decide(i, int(b.get('at', -1)), bool(b.get('yes')), str(b.get('kind', '')))
     elif act == 'rename': store.put(i, title=str(b.get('title', '')).strip()[:300] or p['title'])
     elif act == 'delete': Q.halt(i); [store.run(f'delete from {t} where paper=?', i) for t in ('files', 'events', 'evidence', 'findings', 'reports')]; store.run('delete from papers where id=?', i)
-    elif act == 'files': [store.run('insert into files(paper, path, name, size) values(?,?,?,?)', i, f['path'], f['name'], f.get('size', 0)) for f in b.get('files', []) if os.path.isfile(f['path'])]; kinds.update(i); runner.renew(i); store.put(i, status='wait' if b.get('go', True) else 'stop', sort=time.time()); Q.wake.set()
+    elif act == 'files': [store.run('insert into files(paper, path, name, size) values(?,?,?,?)', i, f['path'], f['name'], f.get('size', 0)) for f in b.get('files', []) if os.path.isfile(f['path'])]; kinds.update(i); runner.renew(i, [f['name'] for f in b.get('files', [])]); store.put(i, status='wait' if b.get('go', True) else 'stop', sort=time.time()); Q.wake.set()
     else: abort(404)
     return jsonify(ok=1)
 @app.post('/api/finding/<int:f>')
@@ -150,19 +162,22 @@ def parse():
     a = len(L); L = refs.merge(L); have = {p['doi'] for p in store.rows("select doi from papers where doi<>''")}; [x.update(known=bool(x['doi'] and x['doi'] in have)) for x in L]; return jsonify(format=f, items=L, twice=a - len(L))
 @app.post('/api/batch')
 def batch():
-    b = request.get_json(); L = refs.merge([dict(refs.item(), **x) for x in b['items']]); L or abort(400, '清单是空的'); mode = b.get('mode') if b.get('mode') in ('sift', 'all', 'base') else 'all'; k = store.run('insert into batches(name, created, mode, source) values(?,?,?,?)', str(b.get('name') or time.strftime('%m-%d 的清单'))[:120], time.time(), mode, str(b.get('source', ''))[:200]); t = time.time()
+    b = request.get_json(); L = refs.merge([dict(refs.item(), **x) for x in b['items']]); L or abort(400, '清单是空的'); mode = b.get('mode') if b.get('mode') in ('sift', 'all', 'base') else 'all'; k = store.run('insert into batches(name, created, mode, source, sift) values(?,?,?,?,?)', str(b.get('name') or time.strftime('%m-%d 的清单'))[:120], time.time(), mode, str(b.get('source', ''))[:200], b['sift'] if b.get('sift') in ('强', '强中') else '强中'); t = time.time()
     for n, x in enumerate(L): store.run('insert into papers(title, doi, added, status, sort, batch, journal, year, mode, meta) values(?,?,?,?,?,?,?,?,?,?)', x['title'] or x['raw'][:200] or x['doi'], x['doi'], t, 'seek', t + n * 1e-4, k, x['journal'], x['year'], mode, json.dumps(dict(raw=x['raw'], authors=x['authors'][:8]), ensure_ascii=False))
     Q.wake.set(); return jsonify(id=k, papers=len(L))
 @app.get('/api/over/<int:k>')
 def over(k):
-    b = store.one('select * from batches where id=?', k) if k else dict(id=0, name='全部论文', mode='', done=0, report=''); b or abort(404); P = store.rows('select * from papers where id>0' + (' and batch=?' if k else '') + ' order by id', *([k] if k else [])); q = ','.join(str(p['id']) for p in P) or '0'; F = store.rows(f"select id, paper, level, title, mine from findings where paper in ({q}) and withdrawn='' and mine<>'no' order by level, id"); L = {}; [L.setdefault(f['paper'], f) for f in F]; T = {p['id']: p for p in P}
-    need = [dict(id=p['id'], title=p['title'], doi=p['doi'], note=p['note'], status=p['status'], guess=bool(json.loads(p['meta'] or '{}').get('guess')), land=json.loads(p['got'] or '{}').get('land') or (p['doi'] and 'https://doi.org/' + p['doi'])) for p in P if p['status'] in ('nofile', 'empty', 'fail')]
+    b = store.one('select * from batches where id=?', k) if k else dict(id=0, name='全部论文', mode='', done=0, report=''); b or abort(404); P = store.rows('select * from papers where id>0' + (' and batch=?' if k else '') + ' order by id', *([k] if k else [])); q = ','.join(str(p['id']) for p in P) or '0'; F = store.rows(f"select id, paper, level, title, mine from findings where paper in ({q}) and withdrawn='' and mine<>'no' order by instr('一二三', substr(level, 1, 1)), id"); L = {}; [L.setdefault(f['paper'], f) for f in F]; T = {p['id']: p for p in P}
+    hits = lambda p: [sum(e.get('strength') == s for e in json.loads(p['auto'] or '[]')) for s in '强中弱'] if p['status'] == 'fail' and p['auto'] else None
+    need = [dict(id=p['id'], title=p['title'], doi=p['doi'], journal=p['journal'], year=p['year'], note=p['note'], status=p['status'], used=json.loads(p['used'] or '{}'), hits=hits(p), stuck=json.loads(p['meta'] or '{}').get('stuck'), guess=bool(json.loads(p['meta'] or '{}').get('guess')), land=json.loads(p['got'] or '{}').get('land') or (p['doi'] and 'https://doi.org/' + p['doi'])) for p in P if p['status'] in ('nofile', 'empty', 'fail')]
     done = ('yours', 'bad', 'fine', 'clean', 'basic'); rank = lambda p: (p['id'] not in L, {'一': 0, '二': 1, '三': 2}.get(L[p['id']]['level'][:1], 3) if p['id'] in L else 0, p['status'] not in done, p['id'])
     short = [dict(id=p['id'], title=p['title'], status=p['status'], level=L[p['id']]['level'] if p['id'] in L else '', what=L[p['id']]['title'] if p['id'] in L else '', read=bool(json.loads(p['meta'] or '{}').get('read'))) for p in sorted((p for p in P if 'text' in p['lack']), key=rank)]
     top = [dict(id=i, title=T[i]['title'], journal=T[i]['journal'], year=T[i]['year'], level=f['level'], what=f['title'], status=T[i]['status'], lack=T[i]['lack'], blocked=kinds.blocked(T[i]), open=sum(not x['mine'] for x in F if x['paper'] == i), n=sum(x['paper'] == i for x in F)) for i, f in sorted(L.items(), key=lambda t: (t[1]['level'][:1] != '一', t[1]['level'][:1] != '二', t[0]))]
     return jsonify(batch=b, n=summary.numbers(P), levels={l: sum(f['level'] == l for f in L.values()) for l in summary.LV}, status={s: sum(p['status'] == s for p in P) for s in {p['status'] for p in P}}, need=need, short=short, top=top, ledger=report.ledger(k), tokens=sum(p['tokens'] or 0 for p in P), cost=sum(p['cost'] or 0 for p in P))
 @app.get('/api/stats/<int:k>')
 def stat(k): return jsonify(stats.table(store.rows('select * from papers where id>0' + (' and batch=?' if k else '') + ' order by id', *([k] if k else []))))
+@app.get('/api/gain/<int:k>')
+def gain(k): return jsonify(stats.gain(k))
 @app.get('/api/light/<int:k>')
 def light(k):
     """Papers that only had their numbers compared, the ones with the most to read first, and what a paper has cost so far."""
@@ -231,7 +246,7 @@ def helper():
 tail = lambda k: '…' + k[-4:] if k else ''
 @app.get('/api/settings')
 def settings():
-    s = store.get('api') or {}; k = store.open_key(s.pop('key', '')) if s.get('key') else ''; return jsonify(lang='en' if lang.EN[0] else 'zh', version=VERSION, site=SITE, lang_set=store.get('lang', 'auto'), lang_sys=system(), helper=store.paper(0)['usage'], engine=store.get('engine', ''), api=s, key=('…' + k[-4:]) if k else '', claude_model=store.get('claude_model', ''), codex_model=store.get('codex_model', ''), checks=runner.checks(), parallel=store.get('parallel', 2), limit=store.get('limit', 300), auto_letters=store.get('auto_letters', False), sift=store.get('sift', '强'), repos=store.get('repos', True), browser=store.get('browser', False), autoreport=store.get('autoreport', True), sign=store.get('sign', ''), oa_key=tail(refs.KEYS.get('oa')), cr_key=tail(refs.KEYS.get('cr')), cr_mail=store.get('cr_mail', ''), news_on=store.get('news_on', True), bad_keys=sorted(refs.KEYS.get('bad') or ()), data=runner.BASE['data'], mcp=runner.BASE['url'])
+    s = store.get('api') or {}; k = store.open_key(s.pop('key', '')) if s.get('key') else ''; return jsonify(lang='en' if lang.EN[0] else 'zh', version=VERSION, site=SITE, lang_set=store.get('lang', 'auto'), lang_sys=system(), helper=store.paper(0)['usage'], engine=store.get('engine', ''), api=s, key=('…' + k[-4:]) if k else '', claude_model=store.get('claude_model', ''), codex_model=store.get('codex_model', ''), claude_effort=store.get('claude_effort', ''), codex_effort=store.get('codex_effort', ''), offered={n: runner.offered(n) for n in ('claude', 'codex')}, checks=runner.checks(), parallel=store.get('parallel', 4), parallel_ai=store.get('parallel_ai', 6), limit=store.get('limit', 300), minutes=store.get('minutes', 60), auto_letters=store.get('auto_letters', False), repos=store.get('repos', True), browser=store.get('browser', False), autoreport=store.get('autoreport', True), sign=store.get('sign', ''), oa_key=tail(refs.KEYS.get('oa')), cr_key=tail(refs.KEYS.get('cr')), cr_mail=store.get('cr_mail', ''), news_on=store.get('news_on', True), bad_keys=sorted(refs.KEYS.get('bad') or ()), data=runner.BASE['data'], mcp=runner.BASE['url'])
 @app.post('/api/news')
 def ask_news():
     try: n = news.look()
@@ -241,7 +256,10 @@ def ask_news():
 def local(n): return jsonify(runner.local_state(n)) if n in ('claude', 'codex') else abort(404)
 @app.post('/api/settings')
 def save():
-    b = request.get_json(); [store.set_(k, b[k]) for k in ('engine', 'claude_model', 'codex_model', 'auto_letters', 'repos', 'autoreport', 'browser', 'news_on', 'news_skip') if k in b]; 'checks' in b and (store.set_('checks', [c for c in runner.CHECKS if c in b['checks']]), store.set_('checks_known', runner.CHECKS)); b.get('sift') in ('强', '强中') and store.set_('sift', b['sift']); 'sign' in b and store.set_('sign', str(b['sign'])[:200]); b.get('lang') in ('auto', 'zh', 'en') and (store.set_('lang', b['lang']), book.relang(wanted() == 'en')); [store.set_(k, max(lo, min(hi, int(b[k])))) for k, lo, hi in (('parallel', 1, 6), ('limit', 10, 5000)) if str(b.get(k, '')).isdigit()]; Q.wake.set()
+    b = request.get_json(); b.get('engine', '') in ('', 'claude', 'codex', 'api') or abort(400, '没有这个 AI')
+    for n in ('claude', 'codex'):                                                    # these become options of a program: nothing else may get in
+        m = b.get(n + '_model') or ''; e = b.get(n + '_effort') or ''; isinstance(m, str) and re.fullmatch(r'([A-Za-z0-9][\w.:/\[\]-]{0,120})?', m) or abort(400, '模型名写法不对'); e in ('', *runner.EFFORT) or abort(400, '没有这一档推理强度')
+    [store.set_(k, b[k]) for k in ('engine', 'claude_model', 'codex_model', 'claude_effort', 'codex_effort', 'auto_letters', 'repos', 'autoreport', 'browser', 'news_on', 'news_skip') if k in b]; 'checks' in b and (store.set_('checks', [c for c in runner.CHECKS if c in b['checks']]), store.set_('checks_known', runner.CHECKS)); 'sign' in b and store.set_('sign', str(b['sign'])[:200]); b.get('lang') in ('auto', 'zh', 'en') and (store.set_('lang', b['lang']), book.relang(wanted() == 'en')); [store.set_(k, max(lo, min(hi, int(b[k])))) for k, lo, hi in (('parallel', 1, 8), ('parallel_ai', 1, 12), ('limit', 10, 5000), ('minutes', 0, 6000)) if str(b.get(k, '')).isdigit()]; Q.wake.set()
     for k in ('oa_key', 'cr_key'):
         if k in b: v = str(b[k]).strip(); store.set_(k, store.lock_key(v) if v else '')
     if 'cr_mail' in b:
@@ -329,6 +347,17 @@ def post_make(i):
     b = request.get_json(silent=True) or {}; store.paper(i) or abort(404)
     try: return jsonify(**posts.make(i, b.get('pages'), b.get('authors', True)))
     except (ValueError, RuntimeError) as e: abort(400, str(e))
+SHOW = dict(pdf='application/pdf', png='image/png', jpg='image/jpeg', jpeg='image/jpeg', gif='image/gif', txt='text/plain', csv='text/plain', tsv='text/plain', dat='text/plain', md='text/plain', py='text/plain', m='text/plain', r='text/plain')      # what a browser can show; never as a web page, the file comes from outside
+OFFICE = ('.xlsx', '.xls', '.docx', '.doc')
+def owned(i, path):
+    """Only files of this paper, those that wait for the user's word included."""
+    p = os.path.normpath(path or ''); H = [x['path'] for x in json.loads((store.paper(i) or abort(404))['meta'] or '{}').get('hold') or []]; return p if any(os.path.normpath(q) == p for q in H + [f['path'] for f in store.rows('select path from files where paper=?', i)]) and os.path.isfile(p) else abort(404, '这个文件不在了')
+@app.get('/api/look/<int:i>')
+def look(i):
+    p = owned(i, request.args.get('path')); t = SHOW.get(p.lower().rsplit('.', 1)[-1]) or abort(400, '浏览器显示不了这种文件'); r = send_file(p, mimetype=t, download_name=os.path.basename(p)); r.headers['X-Content-Type-Options'] = 'nosniff'; return r
+@app.post('/api/look/<int:i>')
+def look_office(i):
+    p = owned(i, request.get_json().get('path')); p.lower().endswith(OFFICE) or abort(400, '这种文件不能直接打开'); os.startfile(p); return jsonify(ok=1)
 @app.post('/api/open')
 def open_():
     b = request.get_json(); p = os.path.normpath(b['path']); ok = p.startswith(os.path.normpath(runner.BASE['data'])) or store.one('select 1 from files where path=?', p); ok and os.path.exists(p) or abort(404)

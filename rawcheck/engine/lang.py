@@ -55,10 +55,16 @@ def _parts(k, deep):
     return q.rstrip('.') + z if q else dirty
 def to_en(s): return s if not isinstance(s, str) or not Z.search(s) else (lambda r: s if r is None else r if Z.search(r) else r.replace('、', ', '))(_tr(s))
 def T(s): return to_en(s) if EN[0] else s
+FIT = lambda s: re.sub('减掉曲线，', '减掉拟合曲线，', re.sub('平滑的曲线', '拟合曲线', s or ''))                      # what earlier versions called it
 def evidence(e):
-    """One piece of evidence for display in English."""
+    """One piece of evidence for display, in English if that is the language."""
+    if e.get('kind') == '随机数': e = dict(e, text=FIT(e.get('text')), **({'plots': [dict(p, name=FIT(p.get('name'))) for p in e['plots']]} if e.get('plots') else {}))
     if EN[0]: e = dict(e, loc=to_en(e.get('loc') or ''), title=to_en(e.get('title') or ''), text=to_en(e.get('text') or ''), **({'plots': [dict(p, name=to_en(p.get('name') or '')) for p in e['plots']]} if e.get('plots') else {}))
     return e
+def figure(f):
+    """A comparison figure in English. What the AI wrote above a chart is in the language of the user already."""
+    if not f or not EN[0]: return f
+    t = to_en; return dict(f, src=t(f.get('src') or '').replace('，', ', ').replace('；', '; '), panels=[dict(p, t=t(p['t']), **({k: t(p[k]) for k in ('x', 'y', 'note') if p.get(k)}), **({'s': [dict(q, name=t(q.get('name') or '')) for q in p['s']]} if p.get('s') else {}), **({'bands': [[a, b, t(n)] for a, b, n in p['bands']]} if p.get('bands') else {}), **({'table': [[t(c) if isinstance(c, str) else c for c in r] for r in p['table']]} if p.get('table') else {})) for p in f['panels']])
 def page(h): return re.sub(r'>([^<>]*[一-鿿][^<>]*)<', lambda m: '>' + to_en(m[1]) + '<', h) if EN[0] else h      # the text of a report page
 SUP = str.maketrans('-0123456789', '⁻⁰¹²³⁴⁵⁶⁷⁸⁹')
 def luck(p, sure=-3):
@@ -68,14 +74,17 @@ def luck(p, sure=-3):
     return f'几乎不可能是巧合（{x}，比连中 {k} 次双色球一等奖还难）' if k > 1 else f'几乎不可能是巧合（{x}）' if p <= -7 else f'不像是巧合（{x}）' if p <= -3 else f'有可能是巧合（{x}）'
 def match(where, stream, first, step, ordered, n, r, slope):
     """What it means that a column follows a stream of random numbers, for readers who do not know statistics."""
-    return f'{where}：这些数可以看成“一条平滑的曲线，加上上下的小抖动”。减掉曲线，剩下的抖动和 {stream} 的随机数{"一模一样" if float(r) >= .99995 else "几乎一样"}：从第 {first} 个数开始，{n} 个都对得上，每个数都乘了 {float(slope):.4g}（相似度 {float(r):.5f}，1 就是完全一样{f"，每 {step} 个取 1 个" if int(step) > 1 else ""}{"，两边都先从小到大排好再比" if ordered else ""}）。'
+    return f'{where}：这些数可以看成“一条拟合曲线，加上上下的小抖动”。减掉拟合曲线，剩下的抖动和 {stream} 的随机数{"一模一样" if float(r) >= .99995 else "几乎一样"}：从第 {first} 个数开始，{n} 个都对得上，每个数都乘了 {float(slope):.4g}（相似度 {float(r):.5f}，1 就是完全一样{f"，每 {step} 个取 1 个" if int(step) > 1 else ""}{"，两边都先从小到大排好再比" if ordered else ""}）。'
 def worked(how, where, stream, first, n, r, c=0, k=0):
     """The same for random numbers that were worked on before they were plotted."""
     a = '一模一样' if abs(float(r)) >= .99995 else '几乎一样'; t = f'从第 {first} 个数开始，{n} 个都对得上（相似度 {abs(float(r)):.5f}，1 就是完全一样）。'
     if how == 'pair': return f'{where}：把这两列相减，得到的数和 {stream} 里两段随机数的差{a}：{t}也就是说，这几次重复之间的差别是用随机数加出来的。'
     if how == 'mean': return f'{where}：这条曲线的抖动，是把随机数每 {k} 个取一次平均得到的。照样平均以后，和 {stream} 的随机数{a}：{t}'
-    if float(c) == 1: return f'{where}：除了平滑的曲线，上下的抖动是一步步累加出来的，每一步加一个随机数。把相邻两个数相减，得到的数和 {stream} 的随机数{a}：{t}'
-    return f'{where}：除了平滑的曲线，每一处抖动都等于上一处的 {float(c):.4g} 倍，再加一个随机数。把上一处的影响减掉，剩下的和 {stream} 的随机数{a}：{t}'
+    if float(c) == 1: return f'{where}：除了拟合曲线，上下的抖动是一步步累加出来的，每一步加一个随机数。把相邻两个数相减，得到的数和 {stream} 的随机数{a}：{t}'
+    return f'{where}：除了拟合曲线，每一处抖动都等于上一处的 {float(c):.4g} 倍，再加一个随机数。把上一处的影响减掉，剩下的和 {stream} 的随机数{a}：{t}'
+def filtered(where, stream, first, n, share): return f'{where}：这条曲线等于一条拟合曲线，加上平滑过的随机数。把 {stream} 的随机数从第 {first} 个起照样平滑，和论文里的抖动{"一模一样" if share > .9999 else "几乎一样"}：{n} 个点的上下抖动，有 {int(share * 10000) / 100:g}% 都能用它解释。'
+def cut(where, stream, first, n, stuck, r, ends): return f'{where}：这些数等于 {stream} 的随机数乘一个系数、再加一个数，超出上下限的，都写成了 {" 或 ".join(f"{e:g}" for e in ends)}。没碰到上下限的 {n} 个数，从第 {first} 个随机数开始都对得上（相似度 {abs(float(r)):.5f}，1 就是完全一样）；停在上下限的 {stuck} 个，按随机数算本来就该超出去。'
+def left_out(k): return f'有 {k} 行停在上限或下限，没有拿来比。'
 def swap(s, r, n): return f'换成后面 {n} 个种子再比，都对不上：种子 {s} 的相似度只有 {r[0]:.2f}，最像的一个也只有 {max(r):.2f}。'
 OLD = re.compile(r'(\S+（.*?）第 \d+–\d+ 行.*?)，去掉平缓的走势后，等于 (.+?) 的第 (\d+) 个数起(?:、每 (\d+) 个取 1 个)?(（两边都排序后比较）)?，共 (\d+) 个数，相关系数 ([\d.]+)，系数 (-?[\d.e+-]+?)。')
 def reword(s): return OLD.sub(lambda m: match(m[1], m[2], m[3], m[4] or 1, m[5], m[6], m[7], m[8]), re.sub(r'碰巧这样的(?:次数|概率)约 10 的 (-?\d+) 次方', lambda m: luck(int(m[1])), s))      # results saved by earlier versions

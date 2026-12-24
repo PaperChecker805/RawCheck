@@ -52,13 +52,20 @@ def read_table(p, name):
     else: R = tabread.xlsx(p) if e in ('xlsx', 'xlsm') else readers.read(p) if e in readers.EXT else tabread.other(p, e)
     out = []; arr = e in ('mat', 'npy', 'npz', 'h5', 'hdf5')
     for sh, D in (R or {}).items():
-        head = {}; NOTES[(name, '' if sh == '(text)' else sh)] = D['txt'][:6000]
-        for i, j, t in D['txt']: head.setdefault(j, []).append((i, t))
+        head = {}; line = {}; NOTES[(name, '' if sh == '(text)' else sh)] = D['txt'][:6000]
+        for i, j, t in D['txt']: head.setdefault(j, []).append((i, t)); line.setdefault(i, []).append((j, t))
         for c, (r, v) in sorted(D['num'].items()):
             ok = np.isfinite(v); r, v = np.asarray(r)[ok][:600000], np.asarray(v)[ok][:600000]
             if len(v) < 6: continue
-            h = [t.strip() for i, t in head.get(c, []) if i <= r[0] and t.strip()][-1:]; out.append(Col(name, '' if sh == '(text)' else sh, c, r, v, h[0][:60] if h else '', 'array' if arr else 'table'))
+            h = [(i, t.strip()) for i, t in head.get(c, []) if i <= r[0] and t.strip()][-1:]; k = Col(name, '' if sh == '(text)' else sh, c, r, v, h[0][1][:60] if h else '', 'array' if arr else 'table'); k.top = above(line, c, r[0], h[0][0] if h else 0); out.append(k)
     return out
+def above(line, c, first, own=0):
+    """The labels over the column name, such as the sample a pair of columns belongs to. A label written once over several columns stands at the left one. line: {row: [(column, text)]}"""
+    out = []
+    for i in range(max(1, first - 6), first + 1):
+        q = [(j, t.strip()) for j, t in line.get(i, ()) if t.strip()]
+        if i != own and len(q) > 1 and (q := [t for j, t in sorted(q, key=lambda z: z[0]) if j <= c]) and q[-1][:40] not in out: out.append(q[-1][:40])
+    return ' '.join(out)[:80]
 
 # ---------------------------------------------------------------- PDF
 def _pdf():

@@ -16,7 +16,7 @@ def split(name):
     return name, None
 def scripts(h, v, where, other=None):
     """h: a hit from scan.find_all, v: the whole column, other: the second column when the difference of two was compared. Returns {file extension: script}."""
-    name = re.sub(r' \[.*', '', h['stream']); form = re.search(r'\[(skip|lag) (\d+)\]', h['stream']); fam, s = split(name); a, L, st, off = h['first'], h['rows'], h['step'], h['offset']; how = h.get('how'); step = how in ('back', 'mean'); y = [float(x) for x in np.asarray(v, float)[a:a + L + step]]; srt = how == 'sorted'; i0 = off if srt else off + a * st; n = i0 + (L - 1) * st + 1; num = '[' + ', '.join(repr(x) for x in y) + ']'; out = {}; f = dict(s=s, n=n, m=5489 if s == 0 else s)
+    name = re.sub(r' \[.*', '', h['stream']); form = re.search(r'\[(skip|lag) (\d+)\]', h['stream']); fam, s = split(name); a, L, st, off = h['first'], h['rows'], h['step'], h['offset']; how = h.get('how'); step = how in ('back', 'mean'); sel = h.get('at'); L = min(L, 1200) if how == 'filter' else L; y = [float(x) for x in np.asarray(v, float)[a:a + L + step]]; srt = how == 'sorted'; i0 = off if srt else off + a * st; n = i0 + (L - 1) * st + 1; num = '[' + ', '.join(repr(x) for x in y) + ']'; out = {}; f = dict(s=s, n=n, m=5489 if s == 0 else s)
     head = f'{where}, rows {a + 1}-{a + L + step} of the column, against {name}, number {i0 + 1} onward' + (f', every {st}th' if st > 1 else '') + (', both sorted' if srt else '')
     if fam in _FN:
         need = 'import math\n' + source('_zig', 'ml_randn') if fam == 'MATLAB randn' else ''; k = int(form[2]) if form else 0; e = _FN[fam].format(s='s', n='n', m='(5489 if s == 0 else s)')
@@ -25,6 +25,25 @@ def scripts(h, v, where, other=None):
         elif form: body = f"p = random.Random(s); [p.getrandbits(32) for _ in range({k})]; return np.array([p.{'random()' if fam == 'Python random' else 'gauss(0, 1)'} for _ in range(n)])          # {k} draws were used for something else before"
         else: body = f'return {e}'
         work = f'y = y[1:] - {h["c"]!r} * y[:-1]          # take away the share of the number before' if how == 'back' else f'y = np.diff(y)          # a moving average of {h["k"]} random numbers changes by (x[t] - x[t - {h["k"]}]) / {h["k"]} in each step' if how == 'mean' else f'y = y - np.array({[float(x) for x in np.asarray(other, float)[a:a + L]]!r})          # minus the other column' if how == 'pair' else ''
+        if how == 'filter':
+            out['py'] = f'''# {head}
+# needs only numpy. The numbers are a slow curve plus random numbers that went through a smoothing filter; the filter is worked out from the data
+import random
+import numpy as np
+{need}
+def stream(s, n):
+    {body}
+
+y = np.array({num}); n = len(y); first, L = {off}, {min(40, L // 12)}
+slow = np.cos(np.outer(np.arange(n) + .5, np.arange({max(4, L // 60)})) * np.pi / n)          # the slow curve
+def compare(s):
+    z = stream(s, first + n + L + 1); z = z - z.mean(); at = first + np.arange(n)[:, None] + np.arange(-L, L + 1); Z = np.where(at >= 0, z[np.maximum(at, 0)], 0)          # every point with its {2 * min(40, L // 12) + 1} random numbers around it
+    left = lambda M: ((y - M @ np.linalg.lstsq(M, y, rcond=None)[0]) ** 2).sum(); return 1 - left(np.column_stack([slow, Z])) / left(slow)
+
+print('share of the jitter explained by seed {s}:', round(compare({s}), 5)); print('any numbers would explain about', round((2 * L + 1) / n, 3))
+for s in range({s} + 1, {s} + 11): print('seed', s, 'for comparison:', round(compare(s), 3))
+'''
+            return out
         out['py'] = f'''# {head}
 # needs only numpy
 import random
@@ -35,10 +54,11 @@ def stream(s, n):
 
 y = np.array({num})
 {work}
+{f'keep = {sel}; y = y[keep]          # the other rows stand at a limit and say nothing' if sel else ''}
 w = 12; D = np.linalg.qr(np.vander(np.arange(w) / w, 3))[0]     # compare in stretches of 12 rows, each without its own trend
 def res(x): return x - D @ (D.T @ x)
 def compare(s, show=False):
-    z = stream(s, {n})[{i0}::{st}][:len(y)]
+    z = stream(s, {n})[{i0}::{st}][{'keep' if sel else ':len(y)'}]
     if len(y) >= 24 and not {srt}:
         P = [(res(y[i:i + w]), res(z[i:i + w])) for i in range(0, len(y) - w + 1, w)]; r = [a @ b / np.sqrt((a @ a) * (b @ b)) for a, b in P]; k = sum(a @ b for a, b in P) / sum(b @ b for a, b in P)
         if show: print('correlation in each stretch of 12 rows:', np.round(r, 4)); print('size of the random part:', round(k, 6))
@@ -50,7 +70,7 @@ def compare(s, show=False):
 print('seed {s}: correlation', compare({s}, True))
 {'' if srt else f"for s in range({s} + 1, {s} + 11): print('seed', s, 'for comparison:', round(compare(s), 3))"}
 '''
-    if form or how in ('back', 'mean', 'pair'): return out
+    if form or how in ('back', 'mean', 'pair', 'filter', 'cut'): return out
     tail = 'r <- cor(y, z); print(r); print(coef(lm(y ~ z)))' if L < 24 or srt else 'k <- (seq_along(y) - 1) %/% 12\nprint(sapply(split(seq_along(y), k), function(i) if (length(i) > 4) cor(resid(lm(y[i] ~ poly(i, 2))), resid(lm(z[i] ~ poly(i, 2)))) else NA))'
     if fam in _R: out['R'] = f'# {head}\ny <- c({num[1:-1]})\nset.seed({s}); z <- {_R[fam].format(n=n)}[seq({i0 + 1}, by = {st}, length.out = length(y))]\n' + ('y <- sort(y); z <- sort(z)\n' if srt else '') + tail + '\n'
     if fam in _M: out['m'] = f"% {head}\ny = {num}';\nrng({s if s != 5489 else 0}, 'twister'); z = {_M[fam].format(n=n)}; z = z({i0 + 1}:{st}:end); z = z(1:numel(y));\n" + ('y = sort(y); z = sort(z);\n' if srt else '') + ("disp(corrcoef(y, z)); disp(polyfit(z, y, 1))\n" if L < 24 or srt else "for i = 1:12:numel(y)-11, k = i:i+11; t = (1:12)'; a = y(k) - polyval(polyfit(t, y(k), 2), t); b = z(k) - polyval(polyfit(t, z(k), 2), t); c = corrcoef(a, b); fprintf('rows %d-%d  r = %.4f\\n', k(1), k(end), c(1,2)); end\n")

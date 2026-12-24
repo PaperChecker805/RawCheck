@@ -1,6 +1,7 @@
 """Counts over a list: by corresponding institution, funding agency, journal, year, country and kind of problem. Only papers that were checked are counted; nothing is downloaded or read for this."""
 import json, re
 from rawcheck import store
+from rawcheck.papers import journals
 from rawcheck.reports import report
 LV = ('一级', '二级', '三级'); OVER = ('yours', 'bad', 'fine', 'clean', 'basic')
 KIND = {'随机数': ('和软件的随机数对得上', 'Matches software random numbers'), '复制': ('同一份数据重复使用', 'The same data used again'), '乘系数': ('乘个系数变成另一组', 'One set is another times a factor'), '倒推数据': ('重复测量像是倒推的', 'Repeats that look worked out backwards'), '手打痕迹': ('数字像是手打的', 'Numbers that look typed'), '表格算术': ('论文表格里的数算不对', 'Numbers in a printed table that do not add up')}; ELSE = ('文字、图和数据对不上，或其他', 'Text, figures and data disagree, or other')
@@ -108,15 +109,25 @@ def table(P):
     """P: rows of papers. The page counts from this, so that switching and sorting need no second request."""
     C = report.contacts(); q = ','.join(str(p['id']) for p in P) or '0'; F = store.rows(f"select paper, level, evidence from findings where paper in ({q}) and withdrawn='' and mine<>'no'"); top = {}; sort = {}; E = {(e['paper'], e['id']): e['kind'] for e in store.rows(f'select paper, id, kind from evidence where paper in ({q})')} if F else {}
     for f in F: top[f['paper']] = min(top.get(f['paper'], 9), LV.index(f['level']) + 1 if f['level'] in LV else 3); sort.setdefault(f['paper'], set()).update({k for k in (E.get((f['paper'], x)) for x in json.loads(f['evidence'])) if k in KIND} or {''})
-    P = [p for p in P if p['status'] in OVER or p['id'] in top]; G = {k: {} for k, _ in DIM}; none = dict.fromkeys(G, 0)
+    P = [p for p in P if p['status'] in OVER or p['id'] in top]; G = {k: {} for k, _ in DIM}; none = {k: [] for k in G}
     def add(d, i, X):
         for k, (z, e) in X.items(): G[d].setdefault(k, [z, e, []])[2].append(i)
-        none[d] += not X
+        if not X: none[d].append(i)
     for p in P:
-        m = json.loads(p['meta'] or '{}'); i = p['id']; L = [o for o in m.get('orgs') or [] if o.get('lead')]; J = p['journal'] or m.get('journal') or ''; Y = str(p['year'] or m.get('year') or ''); U = [unit(o, C) for o in L]
+        m = json.loads(p['meta'] or '{}'); i = p['id']; L = [o for o in m.get('orgs') or [] if o.get('lead')]; J = journals.full(p['journal'] or m.get('journal')); Y = str(p['year'] or m.get('year') or ''); U = [unit(o, C) for o in L]
         add('unit', i, {k: (z, e) for k, z, e in reversed(U)}); add('fund', i, funds(p, m, C)); add('journal', i, {report.norm(J): (J, J)} if J else {}); add('year', i, {Y: (Y, Y)} if Y else {}); add('land', i, {c: LAND.get(c, (c, c)) for c in {o.get('country') for o in L} if c})
         if i in top: add('kind', i, {k: KIND.get(k, ELSE) for k in sort[i]})
     return dict(papers=[[p['id'], top.get(p['id'], 0), p['status'] == 'bad'] for p in P], dims=[dict(id=k, name=n, none=none[k], rows=list(G[k].values())) for k, n in DIM])
+def gain(k=0):
+    """What the articles brought that came after a paper had been checked: findings before and since, for papers that were checked again."""
+    w = ' and p.batch=?' if k else ''; A = [k] if k else []; T = {r['paper']: r['t'] for r in store.rows("select paper, max(at) t from events where kind='note' and (text like '%（论文正文）%' or text like '%就是这篇的正文%') group by paper")}
+    P = {p['id']: p for p in store.rows(f"select p.id, p.status, (select max(at) from events where paper=p.id and kind='summary') done from papers p where p.id>0{w}", *A) if p['id'] in T}; F = {}; [F.setdefault(f['paper'], []).append(f) for f in store.rows('select paper, level, at, withdrawn from findings')]; out = []; wait = 0; low = lambda L: min(L, key=LV.index, default='')
+    for i, p in P.items():
+        t = T[i]; X = F.get(i, []); old = [f for f in X if f['at'] < t]
+        if not old and not store.one("select 1 from events where paper=? and kind='summary' and at<?", i, t): continue                      # it had never been checked before
+        if p['status'] not in OVER or (p['done'] or 0) < t: wait += p['status'] in ('wait', 'read', 'check', 'work'); continue
+        live = [f for f in X if not f['withdrawn']]; new = [f for f in live if f['at'] >= t]; out.append(dict(id=i, was=low([f['level'] for f in old]), now=low([f['level'] for f in live]), old=len(old), gone=sum(bool(f['withdrawn']) for f in old), new=[sum(f['level'] == l for f in new) for l in LV]))
+    return dict(papers=out, waiting=wait)
 def rows(T, d):
     """[Chinese, English, checked, with findings, level 1, 2, 3, confirmed] of one table, most findings first"""
     L = {i: (l, y) for i, l, y in T['papers']}; R = []

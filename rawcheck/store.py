@@ -15,7 +15,7 @@ create table if not exists reports(id integer primary key, paper integer, target
 create table if not exists contacts(id text primary key, data text);
 create table if not exists trans(k text primary key, v text);
 '''
-MORE = dict(papers=dict(batch='integer default 0', journal="text default ''", year="text default ''", meta="text default '{}'", got="text default '{}'", mode="text default 'all'", usage="text default '{}'", lack="text default '?'"), files=dict(kind="text default ''"))      # columns added after the first version
+MORE = dict(papers=dict(batch='integer default 0', journal="text default ''", year="text default ''", meta="text default '{}'", got="text default '{}'", mode="text default 'all'", usage="text default '{}'", lack="text default '?'", used="text default ''", date="text default ''", did="text default ''"), files=dict(kind="text default ''"), findings=dict(fig="text default ''"), batches=dict(sift="text default ''"))      # columns added after the first version
 def open_db(path):
     global PATH; PATH = path; c = db(); c.executescript(SCHEMA)
     for t, C in MORE.items():

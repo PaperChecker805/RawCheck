@@ -1,6 +1,6 @@
 """Find and download what is openly available for one DOI: article PDF, supplementary files, source data, linked data repositories.
 Only open copies are used. Pages behind a paywall, a login or a robot check are left to the user, with the link."""
-import html, json, os, re, shutil, threading, time, urllib.error, urllib.parse, urllib.request
+import html, json, os, re, shutil, threading, time, unicodedata, urllib.error, urllib.parse, urllib.request
 import lang
 from words import WORD, CODE
 from rawcheck.papers import refs, kinds
@@ -45,20 +45,42 @@ def save(u, path, limit, tick):
         if path.lower().endswith('.pdf') and not head.lstrip().startswith(b'%PDF') or not path.lower().endswith(('.pdf', '.txt', '.csv')) and head.lstrip()[:15].lower().startswith((b'<!doctype html', b'<html')): os.remove(path + '.part'); raise Need('网站要求登录或人工验证')
         os.replace(path + '.part', path); return got
 
+def names(m, C):
+    """OpenAlex sometimes gives an author the name of somebody else. The names and their order are taken from what the publisher registered at Crossref; institutions and marks stay with the place in the list."""
+    A = [dict(name=strip(f"{x.get('given') or ''} {x.get('family') or x.get('name') or ''}"), orgs=[strip(q.get('name')) for q in x.get('affiliation') or [] if q.get('name')][:4], first=x.get('sequence') == 'first') for x in C or []][:120]; A = [a for a in A if a['name']]; P = m.get('people') or []
+    if not A: return m
+    k = lambda n: re.sub(r'[\W_]+', '', unicodedata.normalize('NFKD', n).encode('ascii', 'ignore').decode().lower()) or n; same = {}
+    def best(a, b):                                                                    # b is the registered name; when it only has initials, the full name of the same person is kept
+        x, y = a.replace('.', ' ').split(), b.replace('.', ' ').split(); return a if x and y and k(x[-1]) == k(y[-1]) and k(x[0])[:1] == k(y[0])[:1] and len(y[0]) == 1 < len(x[0]) else b
+    for p in P: same.setdefault(k(p['name']), p)
+    if len(A) == len(P): N = [dict(p, name=best(p['name'], a['name']), first=i == 0 or a['first']) for i, (p, a) in enumerate(zip(P, A))]
+    else: N = [dict(same.get(k(a['name'])) or dict(orgs=a['orgs'], lead=False), name=a['name'], first=i == 0 or a['first']) for i, a in enumerate(A)]
+    m['people'] = N; m['authors'] = [p['name'] for p in N][:80]; return marks(m)
+def marks(m):
+    """Which institutions belong to first and corresponding authors, worked out again from the authors."""
+    P = m.get('people') or []; m['lead'] = [p['name'] for p in P if p.get('lead')]; O = m.get('orgs') or []
+    for o in O: o['first'] = any(p.get('first') and o['name'] in p['orgs'] for p in P); o['lead'] = any(p.get('lead') and o['name'] in p['orgs'] for p in P)
+    m['orgs'] = sorted(O, key=lambda q: (not q['lead'], not q['first'])); return m
+def from_oa(a):
+    L = a.get('primary_location') or {}; I = {}
+    for s in a.get('authorships') or []:
+        for q in s.get('institutions') or []: r = I.setdefault(q['display_name'], dict(name=q['display_name'], country=q.get('country_code') or '', type=q.get('type') or '', first=False, lead=False)); r['first'] |= s.get('author_position') == 'first'; r['lead'] |= bool(s.get('is_corresponding'))
+    m = dict(title=strip(a.get('title')), year=str(a.get('publication_year') or ''), date=a.get('publication_date') or '', journal=((L.get('source') or {}).get('display_name')) or '', type=a.get('type') or '', retracted=bool(a.get('is_retracted')), oa=bool((a.get('open_access') or {}).get('is_oa')), orgs=sorted(I.values(), key=lambda q: (not q['lead'], not q['first']))[:20], authors=[s['author']['display_name'] for s in a.get('authorships') or []][:80], lead=[s['author']['display_name'] for s in a.get('authorships') or [] if s.get('is_corresponding')], people=[dict(name=s['author'].get('display_name') or s.get('raw_author_name') or '', orgs=[q['display_name'] for q in s.get('institutions') or []][:6] or [strip(t)[:160] for t in s.get('raw_affiliation_strings') or []][:3], lead=bool(s.get('is_corresponding')), first=s.get('author_position') == 'first') for s in a.get('authorships') or []][:120], funds=[dict(name=g.get('funder_display_name') or '', no=g.get('funder_award_id') or '') for g in a.get('awards') or a.get('grants') or []][:40], pdfs=list(dict.fromkeys(x.get('pdf_url') for x in [a.get('best_oa_location') or {}, *(a.get('locations') or [])] if x.get('pdf_url') and x.get('is_oa')))[:6]); have = {f['name'] for f in m['funds']}; m['funds'] += [dict(name=f['display_name'], no='') for f in a.get('funders') or [] if f['display_name'] not in have]
+    return m
+def from_cr(m, c):
+    m['title'] = m.get('title') or strip((c.get('title') or [''])[0]); m['journal'] = m.get('journal') or (c.get('container-title') or [''])[0]; m['publisher'] = c.get('publisher') or ''; U = [(u.get('type') or '', u.get('DOI') or '') for u in c.get('updated-by') or []]; m['updates'] = U; m['retracted'] = m.get('retracted', False) or any('retract' in t for t, _ in U); m['corrected'] = any('correct' in t or 'erratum' in t for t, _ in U)
+    if not m.get('funds'): m['funds'] = [dict(name=f.get('name') or '', no=', '.join(f.get('award') or [])) for f in c.get('funder') or []]
+    names(m, c.get('author'))
+    if not m.get('year'): m['year'] = str((((c.get('issued') or {}).get('date-parts')) or [['']])[0][0] or '')
+    return m
 def meta(d):
     """Title, journal, institutions, funders, and whether the paper is already retracted or corrected."""
     m = {}
     try:
-        a = js('https://api.openalex.org/works/doi:' + urllib.parse.quote(d)); L = a.get('primary_location') or {}; I = {}
-        for s in a.get('authorships') or []:
-            for q in s.get('institutions') or []: r = I.setdefault(q['display_name'], dict(name=q['display_name'], country=q.get('country_code') or '', type=q.get('type') or '', first=False, lead=False)); r['first'] |= s.get('author_position') == 'first'; r['lead'] |= bool(s.get('is_corresponding'))
-        m = dict(title=strip(a.get('title')), year=str(a.get('publication_year') or ''), date=a.get('publication_date') or '', journal=((L.get('source') or {}).get('display_name')) or '', type=a.get('type') or '', retracted=bool(a.get('is_retracted')), oa=bool((a.get('open_access') or {}).get('is_oa')), orgs=sorted(I.values(), key=lambda q: (not q['lead'], not q['first']))[:20], authors=[s['author']['display_name'] for s in a.get('authorships') or []][:80], lead=[s['author']['display_name'] for s in a.get('authorships') or [] if s.get('is_corresponding')], people=[dict(name=s['author'].get('display_name') or s.get('raw_author_name') or '', orgs=[q['display_name'] for q in s.get('institutions') or []][:6] or [strip(t)[:160] for t in s.get('raw_affiliation_strings') or []][:3], lead=bool(s.get('is_corresponding')), first=s.get('author_position') == 'first') for s in a.get('authorships') or []][:120], funds=[dict(name=g.get('funder_display_name') or '', no=g.get('funder_award_id') or '') for g in a.get('awards') or a.get('grants') or []][:40], pdfs=list(dict.fromkeys(x.get('pdf_url') for x in [a.get('best_oa_location') or {}, *(a.get('locations') or [])] if x.get('pdf_url') and x.get('is_oa')))[:6]); have = {f['name'] for f in m['funds']}; m['funds'] += [dict(name=f['display_name'], no='') for f in a.get('funders') or [] if f['display_name'] not in have]
+        m = from_oa(js('https://api.openalex.org/works/doi:' + urllib.parse.quote(d)))
     except Exception as e: m['problem'] = f'OpenAlex：{e}'
     try:
-        c = js('https://api.crossref.org/works/' + urllib.parse.quote(d))['message']; m['title'] = m.get('title') or strip((c.get('title') or [''])[0]); m['journal'] = m.get('journal') or (c.get('container-title') or [''])[0]; m['publisher'] = c.get('publisher') or ''; U = [(u.get('type') or '', u.get('DOI') or '') for u in c.get('updated-by') or []]; m['updates'] = U; m['retracted'] = m.get('retracted', False) or any('retract' in t for t, _ in U); m['corrected'] = any('correct' in t or 'erratum' in t for t, _ in U)
-        if not m.get('funds'): m['funds'] = [dict(name=f.get('name') or '', no=', '.join(f.get('award') or [])) for f in c.get('funder') or []]
-        if not m.get('people'): m['people'] = [dict(name=strip(f"{x.get('given') or ''} {x.get('family') or x.get('name') or ''}"), orgs=[strip(q.get('name')) for q in x.get('affiliation') or [] if q.get('name')][:4], lead=False, first=x.get('sequence') == 'first') for x in c.get('author') or []][:120]
-        if not m.get('year'): m['year'] = str((((c.get('issued') or {}).get('date-parts')) or [['']])[0][0] or '')
+        from_cr(m, js('https://api.crossref.org/works/' + urllib.parse.quote(d))['message'])
     except Exception as e: m.setdefault('problem', f'Crossref：{e}')
     return m
 

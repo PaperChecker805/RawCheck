@@ -3,7 +3,7 @@ import contextlib, base64, json, multiprocessing as mp, os, re, shutil, subproce
 import lang
 from rawcheck import ROOT, store
 from rawcheck.ai import prompts
-from rawcheck.papers import refs, fetch, kinds
+from rawcheck.papers import refs, fetch, kinds, journals
 from rawcheck.reports import book
 from rawcheck.papers import edge
 from rawcheck.folders import D
@@ -24,11 +24,11 @@ def child(pipe, paths, start, auto, env):
         last = [0.]
         def tick(f, s):
             if time.time() - last[0] > .4: last[0] = time.time(); pipe.send(('tick', float(f), s))
-        b = bench.Bench(paths, tick, start, dict(auto=auto)); pipe.send(('ok', dict(cols=len(b.cols), sheets=len(b.sheets), pdf=len(b.pdf), bad=b.bad, title=guess(b), fronts={n: [x[:6000] for x in t[:2]] for n, t in [*list(b.text.items())[:60], *list(b.words.items())[:20]] if not kinds.SI.search(n)}, names={**b.P, **b.W, **b.K, **{s: list(g) for s, g in b.sheets.items()}})))
+        b = bench.Bench(paths, tick, start, dict(auto=auto, late=json.loads(env.get('WB_LATE') or '[]'))); pipe.send(('ok', dict(cols=len(b.cols), sheets=len(b.sheets), pdf=len(b.pdf), bad=b.bad, title=guess(b), fronts={n: [x[:6000] for x in t[:2]] for n, t in [*list(b.text.items())[:60], *list(b.words.items())[:20]] if not kinds.SI.search(n)}, names={**b.P, **b.W, **b.K, **{s: list(g) for s, g in b.sheets.items()}})))
         while True:
             q = pipe.recv()
             if q is None: break
-            try: pipe.send(('ok', b.base() if q[0] == 'base' else b.call(*q)))
+            try: pipe.send(('ok', b.base(*q[1:]) if q[0] == 'base' else b.call(*q)))
             except Exception: pipe.send(('error', traceback.format_exc()[-900:]))
     except (EOFError, BrokenPipeError): return
     except Exception:
@@ -59,12 +59,44 @@ CHECKS = ['rng', 'extra', 'copy', 'scale', 'rep', 'typed', 'curve', 'table']
 def checks():
     """The checks that are switched on. One that came with a later version is on until the settings are saved again."""
     L = store.get('checks', CHECKS); new = [c for c in CHECKS if c not in store.get('checks_known', CHECKS[:7])] if L else []; return [c for c in CHECKS if c in L or c in new] or ['none']
+class Late(Exception): pass
+def base(pid, b, *how):
+    """The basic checks, within the time that is allowed for one paper. A paper with a mountain of numbers must not hold up a whole list; the user can give it more time."""
+    m = json.loads(store.paper(pid)['meta'] or '{}'); n = int(m.get('minutes', store.get('minutes', 60)) or 0); late = []; t = threading.Timer(n * 60, lambda: (late.append(1), b.close())); t.daemon = True; n and t.start()
+    try: return b.ask('base', *how)
+    except Exception:
+        if not late or pid in Q.stop: raise
+        p = store.paper(pid); i = b.info; F = store.one('select count(*) n, sum(size) s from files where paper=?', pid); m['stuck'] = dict(minutes=n, step=p['step'], at=round(p['progress'] or 0, 2), cols=i['cols'], sheets=i['sheets'], files=F['n'], size=F['s'] or 0)
+        with Q.lock: r = Q.run.get(pid); r and setattr(r, 'bench', None)
+        store.put(pid, meta=json.dumps(m, ensure_ascii=False)); raise Late(f'数据太多，超时了：{n} 分钟没有查完')
+    finally: t.cancel()
+def big(pid, urls, was):
+    """Files that were left out because of their size, and that the user wants all the same."""
+    p = store.paper(pid); g = json.loads(p['got'] or '{}'); L = [x for x in g.get('notes') or [] if x[1] in urls]; last = [0.]; got = 0
+    d = os.path.join(BASE['data'], D('材料'), D(f'批次{p["batch"]}' if p['batch'] else '单篇'), re.sub(r'[^\w.-]', '_', p['doi'] or f'paper{pid}')); os.makedirs(d, exist_ok=True)
+    try:
+        for k, (n, u, w) in enumerate(L):
+            f = os.path.join(d, re.sub(r'[<>:"/\\|?*\x00-\x1f]', '_', n)[-110:])
+            def tick(a, t):
+                if pid in Q.stop: raise Stopped()
+                if time.time() - last[0] > .5: last[0] = time.time(); store.put(pid, step=f'下载 {k + 1}/{len(L)}：{n}，{a / 1e6:.0f}' + (f' / {t / 1e6:.0f}' if t else '') + ' MB', progress=a / t if t else 0)
+            try: z = fetch.save(u, f, 1e13, tick)
+            except Stopped: raise
+            except Exception as e: g['notes'] = [[n, u, w.split('。')[0] + f'。下载失败：{str(e)[:80]}'] if x[1] == u else x for x in g['notes']]; store.put(pid, got=json.dumps(g, ensure_ascii=False)); store.event(pid, 'note', f'{n} 没有下载成：{str(e)[:120]}'); continue
+            store.run('insert into files(paper, path, name, size, kind) values(?,?,?,?,?)', pid, f, os.path.basename(f), z, 'si' if n.lower().endswith(('.pdf', '.docx')) else kinds.by_name(n)); g['notes'] = [x for x in g['notes'] if x[1] != u]; store.put(pid, got=json.dumps(g, ensure_ascii=False)); store.event(pid, 'note', f'下载了 {n}（{z / 1e6:.0f} MB）。'); got += 1
+    except Stopped: store.event(pid, 'note', '下载停下了。')
+    finally:
+        with Q.lock: Q.seek.discard(pid); Q.stop.discard(pid)
+        store.put(pid, step='', progress=0, **was)
+        if got: kinds.update(pid); renew(pid); store.put(pid, status='wait', note='', sort=time.time())
+        Q.wake.set()
 class Bench:
     def __init__(self, pid):
         self.pid = pid; self.lock = threading.Lock(); a, b = mp.get_context('spawn').Pipe(); p = store.paper(pid); F = [(f['path'], f['name']) for f in store.rows('select * from files where paper=? order by name', pid)]; miss = [n for q, n in F if not os.path.exists(q)]
         if miss: raise RuntimeError(f'文件不见了：{miss[0]}' + (f' 等 {len(miss)} 个' if len(miss) > 1 else ''))
+        late = json.loads(p['meta'] or '{}').get('late') or []; F.sort(key=lambda f: late.index(f[1]) if f[1] in late else -1)          # files that came later stay last, so that S3 is the same table as before
         n = max([int(r['id'][1:]) for r in store.rows('select id from evidence where paper=?', pid)] or [0]); auto = json.loads(p['auto']) if p['auto'] else None
-        env = dict(WB_ENGINE=os.path.join(ROOT, 'engine'), WB_TABLES=os.path.join(BASE['data'], D('随机数表')), WB_TMP=os.path.join(BASE['data'], D('临时')), WB_EXTRA='1' if 'extra' in checks() else '0', WB_CHECKS=','.join(checks())); [os.makedirs(env[k], exist_ok=True) for k in ('WB_TABLES', 'WB_TMP')]
+        env = dict(WB_LATE=json.dumps(late), WB_ENGINE=os.path.join(ROOT, 'engine'), WB_TABLES=os.path.join(BASE['data'], D('随机数表')), WB_TMP=os.path.join(BASE['data'], D('临时')), WB_EXTRA='1' if 'extra' in checks() else '0', WB_CHECKS=','.join(checks())); [os.makedirs(env[k], exist_ok=True) for k in ('WB_TABLES', 'WB_TMP')]
         self.pipe = a; self.proc = mp.get_context('spawn').Process(target=child, args=(b, F, n, auto, env), daemon=True); self.proc.start(); b.close(); self.info = self.wait()
     def wait(self):
         while True:
@@ -79,8 +111,29 @@ class Bench:
         try: self.proc.terminate()
         except Exception: pass
 
+def slim(E): return [{k: v for k, v in e.items() if k not in ('plots', 'scripts', 'marks')} for e in E]
 def keep(pid, E):
     for e in E: store.run('insert or replace into evidence values(?,?,?,?,?,?)', pid, e['id'], e['kind'], e['title'], e['text'], json.dumps({k: v for k, v in e.items() if k not in ('id', 'kind', 'title', 'text')}, ensure_ascii=False, default=float))
+def figure(pid, f, ids, ask=None, b=None):
+    """Draws the comparison figure of a finding and keeps it. Returns what to tell the AI. A finding without one is shown with the charts of its evidence."""
+    try:
+        E = [dict(json.loads(r['data']), id=r['id'], kind=r['kind'], title=r['title']) for i in ids[:20] if (r := store.one('select * from evidence where paper=? and id=?', pid, i))]
+        r = (b or Q.bench(pid)).ask('figure', dict(evidence=[{k: v for k, v in e.items() if k != 'scripts'} for e in E], ask=ask or None)); store.run('update findings set fig=? where id=?', json.dumps(r['figure'], ensure_ascii=False), f)
+        return r['text'] + ('想换画法，用同样的标题再记一次，写上 figure。' if r['figure'] and not ask else '')
+    except Stopped: raise
+    except Exception: return ''
+FIGS = threading.Lock()
+def figures(pid):
+    """Figures for findings from before there were any. In a data process of its own, one paper at a time."""
+    with FIGS:
+        L = store.rows("select id, evidence from findings where paper=? and withdrawn='' and fig=''", pid)
+        if not L or pid in Q.run: return
+        b = None
+        try:
+            b = Bench(pid)
+            for f in L: figure(pid, f['id'], json.loads(f['evidence'] or '[]'), b=b)
+        except Exception: pass                                                          # the files may be gone
+        finally: b and b.close(); store.put(pid, step='', progress=0)
 NAMES = dict(overview='看材料清单', auto_check='看基础检查结果', search_paper='在论文里找', read_page='读正文', look_at_page='看原图', read_table='看数据表', describe_columns='统计', compare='比较两列', find_random='比对随机数', calculate='计算', record_finding='记下结论', finish='写总结', withdraw_finding='撤回结论')
 def use(pid, name, a):
     """Run one tool for the investigator. Returns (text, image bytes or None)."""
@@ -99,7 +152,7 @@ def use(pid, name, a):
             old = store.one('select id from findings where paper=? and title=? and withdrawn=?', pid, a['title'], ''); body = json.dumps({k: str(a.get(k) or '') for k in ('what', 'where', 'paper_says', 'other_explanation', 'affects', 'ask_author')}, ensure_ascii=False)
             if old: store.run('update findings set level=?, body=?, evidence=? where id=?', a['level'], body, json.dumps(ids), old['id']); f = old['id']
             else: f = store.run('insert into findings(paper, title, level, body, evidence, at) values(?,?,?,?,?,?)', pid, a['title'], a['level'], body, json.dumps(ids), time.time())
-            store.event(pid, 'finding', a['title'], id=f, level=a['level']); return f'已记下，编号 {f}。', None
+            store.event(pid, 'finding', a['title'], id=f, level=a['level']); return f'已记下，编号 {f}。' + figure(pid, f, ids, a.get('figure')), None
     elif name == 'withdraw_finding':
         f = store.one('select * from findings where id=? and paper=?', a.get('id'), pid)
         if f: store.run('update findings set withdrawn=? where id=?', str(a.get('reason') or '已撤回'), f['id']); t = '已撤回。'
@@ -137,7 +190,7 @@ def models(s):
     with urllib.request.urlopen(urllib.request.Request(url(s, '/models'), headers=headers(s)), timeout=30) as r: d = json.loads(r.read())
     return sorted(m['id'] for m in (d.get('data') or d.get('models') or []) if 'id' in m)
 def api(pid, text, s):
-    H = json.loads(store.paper(pid)['history'] or '[]'); claude = s['protocol'] == 'anthropic'; T = tools(pid); nudged = False
+    H = json.loads(store.paper(pid)['history'] or '[]'); claude = s['protocol'] == 'anthropic'; T = tools(pid); nudged = False; record(pid, 'api', s.get('model') or '')
     if H and H[-1]['role'] == 'user' and isinstance(H[-1]['content'], list) and claude: H[-1]['content'].append(dict(type='text', text=text))
     else: H.append(dict(role='user', content=text))
     for turn in range(int(store.get('turns', 90))):
@@ -184,6 +237,21 @@ def find(name):
             if os.path.exists(q): return q
     return p
 def clean_env(**k): return {**{a: b for a, b in os.environ.items() if not re.match(r'CLAUDE|MCP_|_PYI_|_MEIPASS', a) or a in ('CLAUDE_CONFIG_DIR', 'CLAUDE_CODE_GIT_BASH_PATH')}, **k}
+EFFORT = ('minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra')
+def offered(name):
+    """What the user can pick from: [{id, name, efforts}]. Claude Code cannot list its models, so they are written here. Its short names mean what that version of Claude Code takes for the newest, which can be an older model. Codex keeps a list of what the account may use."""
+    if name == 'claude': return [dict(id=i, name=n, efforts=list(EFFORT[1:6])) for i, n in (('claude-sonnet-5-6', 'Sonnet 5.6'), ('claude-opus-5-6', 'Opus 5.6'), ('claude-haiku-5-5', 'Haiku 5.5'), *((x, f'{x.capitalize()}（版本由 Claude Code 定）') for x in ('sonnet', 'opus', 'haiku', 'fable')))]
+    try: L = json.load(open(os.path.join(os.environ.get('CODEX_HOME') or os.path.expanduser('~/.codex'), 'models_cache.json'), encoding='utf-8'))['models']; return [dict(id=m['slug'], name=m.get('display_name') or m['slug'], efforts=[e for e in EFFORT if e in [x.get('effort') for x in m.get('supported_reasoning_levels') or []]]) for m in L if m.get('visibility') == 'list']
+    except Exception: return []
+def by(pid):
+    """(AI, model, effort) that the user picked for this one paper, or nothing: then the settings count."""
+    b = json.loads((store.paper(pid) or {}).get('meta') or '{}').get('by') or {} if pid else {}; return b if b.get('engine') in ('api', 'claude', 'codex') else {}
+def chosen(name, pid=0):
+    """(model, effort) from the settings, as options of the program. The user's own configuration of Claude Code or Codex is not read."""
+    b = by(pid); m, e = (b.get('model') or '', b.get('effort') or '') if b.get('engine') == name else (store.get(name + '_model') or '', store.get(name + '_effort') or ''); return m, e, [*(['--model' if name == 'claude' else '-m', m] if m else []), *((['--effort', e] if name == 'claude' else ['-c', f'model_reasoning_effort={e}']) if e else [])]
+def record(pid, eng, model, effort=''):
+    """Which model a paper was checked with. A later question about it does not count."""
+    if store.paper(pid)['status'] == 'work': store.put(pid, used=json.dumps(dict(engine=eng, model=model, effort=effort), ensure_ascii=False))
 def local_state(name):
     p = find(name)
     if not p: return dict(found=False)
@@ -192,18 +260,18 @@ def local_state(name):
     except Exception as e: return dict(found=True, path=p, version='', login=False, error=str(e)[:120])
 CODEX = [x for c in ('web_search=disabled', *(f'features.{x}=false' for x in ('shell_tool', 'unified_exec', 'apps', 'plugins', 'hooks', 'browser_use', 'browser_use_external', 'computer_use', 'image_generation', 'multi_agent'))) for x in ('-c', c)]      # our tools only: text hidden in a paper must not be able to run anything. code_mode_host stays on: newer versions call every tool through it
 def local(pid, text, name):
-    exe = find(name); p = store.paper(pid); w = os.path.join(BASE['data'], D('临时'), f'p{pid}'); os.makedirs(w, exist_ok=True); model = store.get(name + '_model') or ''
+    exe = find(name); p = store.paper(pid); w = os.path.join(BASE['data'], D('临时'), f'p{pid}'); os.makedirs(w, exist_ok=True); model, effort, pick = chosen(name, pid)
     if not exe: raise RuntimeError(f'这台电脑上没有找到 {"Claude Code" if name == "claude" else "Codex"}')
     key = next((k for k, v in MCP.items() if v == pid), None) or uuid.uuid4().hex; MCP[key] = pid; link = f'{BASE["url"]}/mcp/{key}'; sid = p['session'] if p['engine'] == name else ''
     if name == 'claude':
         open(os.path.join(w, 'system.txt'), 'w', encoding='utf-8').write(system(pid)); json.dump(dict(mcpServers=dict(bench=dict(type='http', url=link))), open(os.path.join(w, 'mcp.json'), 'w')); new = str(uuid.uuid4())
-        cmd = [exe, '-p', '--output-format', 'stream-json', '--verbose', '--mcp-config', os.path.join(w, 'mcp.json'), '--strict-mcp-config', '--tools', '' if pid else 'WebSearch,WebFetch', '--allowedTools', 'mcp__bench' if pid else 'mcp__bench,WebSearch,WebFetch', '--permission-mode', 'dontAsk', '--setting-sources', '', '--system-prompt-file', os.path.join(w, 'system.txt'), *(['--resume', sid] if sid else ['--session-id', new]), *(['--model', model] if model else [])]; env = clean_env(MCP_TOOL_TIMEOUT='1800000', MCP_TIMEOUT='60000', MAX_MCP_OUTPUT_TOKENS='60000')
+        cmd = [exe, '-p', '--output-format', 'stream-json', '--verbose', '--mcp-config', os.path.join(w, 'mcp.json'), '--strict-mcp-config', '--tools', '' if pid else 'WebSearch,WebFetch', '--allowedTools', 'mcp__bench' if pid else 'mcp__bench,WebSearch,WebFetch', '--permission-mode', 'dontAsk', '--setting-sources', '', '--system-prompt-file', os.path.join(w, 'system.txt'), *(['--resume', sid] if sid else ['--session-id', new]), *pick]; env = clean_env(MCP_TOOL_TIMEOUT='1800000', MCP_TIMEOUT='60000', MAX_MCP_OUTPUT_TOKENS='60000')
     else:
-        opt = ['--json', '--skip-git-repo-check', '-s', 'read-only', '--ignore-user-config', '-C', w, *(['-m', model] if model else [])]
+        opt = ['--json', '--skip-git-repo-check', '-s', 'read-only', '--ignore-user-config', '-C', w, *pick]
         for c in (f'mcp_servers.bench.url={link}', 'mcp_servers.bench.default_tools_approval_mode=approve', 'mcp_servers.bench.tool_timeout_sec=1800', 'mcp_servers.bench.startup_timeout_sec=60', 'mcp_servers.bench.required=true'): opt += ['-c', c]
         opt += CODEX if pid else ['web_search=live' if x == 'web_search=disabled' else x for x in CODEX]                    # only the directory helper may search the web
         cmd = [exe, 'exec', *opt, *(['resume', sid] if sid else []), '-']; env = clean_env(); text = text if sid else system(pid) + '\n\n---\n\n' + text
-    store.put(pid, engine=name, step='AI 在想'); log = open(os.path.join(w, name + '.log'), 'a', encoding='utf-8'); P = subprocess.Popen(cmd, cwd=w, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log, text=True, encoding='utf-8', errors='replace', creationflags=NOWIN, env=env); Q.run[pid].proc = P; bad = ''
+    store.put(pid, engine=name, step='AI 在想'); record(pid, name, model, effort); log = open(os.path.join(w, name + '.log'), 'a', encoding='utf-8'); P = subprocess.Popen(cmd, cwd=w, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log, text=True, encoding='utf-8', errors='replace', creationflags=NOWIN, env=env); Q.run[pid].proc = P; bad = ''
     try:
         P.stdin.write(text); P.stdin.close()
         for line in P.stdout:
@@ -213,6 +281,7 @@ def local(pid, text, name):
             t = m.get('type')
             if name == 'claude':
                 if m.get('session_id'): store.paper(pid)['session'] == m['session_id'] or store.put(pid, session=m['session_id'])
+                if t == 'system' and m.get('subtype') == 'init' and m.get('model'): record(pid, name, m['model'], effort)                  # the full name of the model that really answers
                 if t == 'system' and m.get('subtype') == 'init' and any(s.get('status') not in ('connected', 'pending') for s in m.get('mcp_servers') or []): bad = '工具没有接上'
                 elif t == 'assistant' and not m.get('parent_tool_use_id'):
                     for c in m['message']['content']: c.get('type') == 'text' and c['text'].strip() and not m.get('error') and store.event(pid, 'say', c['text'].strip())
@@ -254,12 +323,12 @@ def complete(system, text, pid=0, schema=None):
         if s['protocol'] == 'anthropic': r = post(url(s, '/messages'), headers(s), dict(model=s['model'], max_tokens=16000, system=system, messages=[dict(role='user', content=text)])); store.spend(pid, *count(r.get('usage') or {}), letter=True); return '\n'.join(c['text'] for c in r['content'] if c['type'] == 'text')
         r = post(url(s, '/chat/completions'), headers(s), dict(model=s['model'], messages=[dict(role='system', content=system), dict(role='user', content=text)])); store.spend(pid, *count(r.get('usage') or {}), letter=True); return r['choices'][0]['message'].get('content') or ''
     if eng not in ('claude', 'codex'): raise RuntimeError('还没有选 AI，请先到设置里选')
-    exe = find(eng) or ''; w = os.path.join(BASE['data'], D('临时'), 'letter' + uuid.uuid4().hex[:8]); os.makedirs(w); model = store.get(eng + '_model') or ''
+    exe = find(eng) or ''; w = os.path.join(BASE['data'], D('临时'), 'letter' + uuid.uuid4().hex[:8]); os.makedirs(w); *_, pick = chosen(eng)
     try:
-        if eng == 'claude': open(os.path.join(w, 's.txt'), 'w', encoding='utf-8').write(system); cmd = [exe, '-p', '--output-format', 'json', '--strict-mcp-config', '--tools', '', '--permission-mode', 'dontAsk', '--setting-sources', '', '--no-session-persistence', '--system-prompt-file', os.path.join(w, 's.txt'), *(['--model', model] if model else []), *(['--json-schema', json.dumps(schema)] if schema and exe.lower().endswith('.exe') else [])]      # (a .cmd file would spoil the quotation marks)
+        if eng == 'claude': open(os.path.join(w, 's.txt'), 'w', encoding='utf-8').write(system); cmd = [exe, '-p', '--output-format', 'json', '--strict-mcp-config', '--tools', '', '--permission-mode', 'dontAsk', '--setting-sources', '', '--no-session-persistence', '--system-prompt-file', os.path.join(w, 's.txt'), *pick, *(['--json-schema', json.dumps(schema)] if schema and exe.lower().endswith('.exe') else [])]      # (a .cmd file would spoil the quotation marks)
         else:
             if schema: json.dump(schema, open(os.path.join(w, 'form.json'), 'w'))
-            cmd = [exe, 'exec', '--json', '--skip-git-repo-check', '-s', 'read-only', '--ignore-user-config', '--ephemeral', '-C', w, *(['-m', model] if model else []), *(['--output-schema', os.path.join(w, 'form.json')] if schema else []), *CODEX, '-']; text = system + '\n\n---\n\n' + text
+            cmd = [exe, 'exec', '--json', '--skip-git-repo-check', '-s', 'read-only', '--ignore-user-config', '--ephemeral', '-C', w, *pick, *(['--output-schema', os.path.join(w, 'form.json')] if schema else []), *CODEX, '-']; text = system + '\n\n---\n\n' + text
         p = subprocess.run(cmd, input=text, capture_output=True, text=True, encoding='utf-8', errors='replace', cwd=w, env=clean_env(), creationflags=NOWIN, timeout=900); out = bad = ''
         if eng == 'claude':
             try: m = json.loads(p.stdout.strip().splitlines()[-1])
@@ -283,7 +352,11 @@ def spare(gb=4):
     if sys.platform != 'win32': return False
     import ctypes; b = (ctypes.c_ulonglong * 8)(); b[0] = 64; return bool(ctypes.windll.kernel32.GlobalMemoryStatusEx(b)) and b[2] > gb * 1e9
 BUSY = ('read', 'check', 'work', 'ask'); DONE = ('yours', 'bad', 'fine', 'clean', 'basic', 'nofile', 'fail', 'stop', 'empty')
-class Run: proc = None; bench = None; ai = False; outside = False                                          # ai: the paper is with the AI, not on the processor
+class Run: proc = None; bench = None; ai = False; hold = False; outside = False                                          # ai: the paper is with the AI, not on the processor
+AHEAD = 60
+def ahead():
+    """Downloads of a long list wait when many papers are already waiting to be compared: they would only fill the disk."""
+    return store.one("select count(*) n from papers where status='wait' and batch>0")['n'] >= AHEAD
 class Queue:
     bye = False
     def __init__(self): self.stop = set(); self.run = {}; self.asks = []; self.wake = threading.Event(); self.idle = {}; self.lock = threading.RLock(); self.seek = set(); self.told = 0
@@ -336,7 +409,7 @@ class Queue:
     def hunt(self):
         while True:
             with self.lock:
-                p = None if store.get('paused', False) else store.one(f"select * from papers where status='seek' order by sort, id limit 1")
+                p = None if store.get('paused', False) else store.one("select * from papers where status='seek'" + (" and batch=0" if ahead() else '') + ' order by sort, id limit 1')
                 if p: self.seek.add(p['id']); store.put(p['id'], status='find', step='找这篇论文', progress=0)
             if not p: time.sleep(1.2); continue
             i = p['id']
@@ -357,12 +430,12 @@ class Queue:
         last = [0.]
         def tick(s, f=0):
             if time.time() - last[0] > .5: last[0] = time.time(); store.put(i, step=s, progress=f)
-        cap = store.get('limit', 300); r = fetch.fetch(p['doi'], os.path.join(BASE['data'], D('材料'), D(f'批次{p["batch"]}' if p['batch'] else '单篇'), re.sub(r'[^\w.-]', '_', p['doi'])), tick, cap * 1e6, max(cap * 3, 1000) * 1e6, lambda: i in self.stop, store.get('repos', True), [f['name'] for f in store.rows('select name from files where paper=?', i)], data_words(i), edge.E if store.get('browser', False) and m.get('web') else None); M = r['meta']; old = store.rows('select name, path from files where paper=?', i); new = 0; seen = bool(p['auto'])
+        cap = store.get('limit', 300); r = fetch.fetch(p['doi'], os.path.join(BASE['data'], D('材料'), D(f'批次{p["batch"]}' if p['batch'] else '单篇'), re.sub(r'[^\w.-]', '_', p['doi'])), tick, cap * 1e6, max(cap * 3, 1000) * 1e6, lambda: i in self.stop, store.get('repos', True), [f['name'] for f in store.rows('select name from files where paper=?', i)], data_words(i), edge.E if store.get('browser', False) and m.get('web') else None); M = r['meta']; old = store.rows('select name, path from files where paper=?', i); new = 0; came = []; seen = bool(p['auto'])
         for f in r['files']:
             if any(f['name'] == o['name'] or os.path.exists(o['path']) and same_file(o['path'], f['path']) for o in old): continue
-            store.run('insert into files(paper, path, name, size, kind) values(?,?,?,?,?)', i, f['path'], f['name'], f['size'], f['kind']); new += 1
-        kinds.update(i); new and old and renew(i)
-        store.put(i, title=M.get('title') or p['title'], journal=p['journal'] or M.get('journal') or '', year=p['year'] or M.get('year') or '', meta=json.dumps({**m, **M}, ensure_ascii=False), got=json.dumps({k: r[k] for k in ('have', 'notes', 'pay', 'land', 'avail', 'ask')}, ensure_ascii=False), step='', progress=0)
+            store.run('insert into files(paper, path, name, size, kind) values(?,?,?,?,?)', i, f['path'], f['name'], f['size'], f['kind']); new += 1; came.append(f['name'])
+        kinds.update(i); new and old and renew(i, came)
+        store.put(i, title=M.get('title') or p['title'], journal=journals.full(p['journal'] or M.get('journal')), date=p['date'] or M.get('date') or '', year=p['year'] or M.get('year') or '', meta=json.dumps({**m, **M}, ensure_ascii=False), got=json.dumps({k: r[k] for k in ('have', 'notes', 'pay', 'land', 'avail', 'ask')}, ensure_ascii=False), step='', progress=0)
         h = r['have']; T = [*([] if old else [f'正文 {h["pdf"]} 个' if h['pdf'] else '没拿到正文']), f'补充材料 {h["si"]} 个', f'数据文件 {h["data"]} 个']; store.event(i, 'note', '自动下载：' + '，'.join(T) + '。' + ('作者写的是“数据可向作者索取”。' if r['ask'] else '') + (f'有 {len(r["notes"])} 项没拿到。' if r['notes'] else ''), notes=r['notes'][:40])
         if M.get('retracted'): store.event(i, 'note', '注意：数据库显示这篇论文已经撤稿。')
         if old and not new:
@@ -375,7 +448,7 @@ class Queue:
         while True:
             job = None
             with self.lock:
-                n = max(1, int(store.get('parallel', 2))); busy = sum(not r.ai for r in self.run.values()); room = busy < n and (len(self.run) < n or len(self.run) < 2 * n and spare())      # as many on the processor as with the AI
+                n = max(1, int(store.get('parallel', 4))); m = max(1, int(store.get('parallel_ai', 6))); V = list(self.run.values()); busy = sum(not r.ai and not r.hold for r in V); room = busy < n and sum(r.hold for r in V) < max(2, m) and (len(V) < n or spare())      # comparing numbers keeps the processor busy, waiting for the AI does not; every paper in work takes memory
                 for k, (pid, q) in enumerate(self.asks):
                     if pid not in self.run: job = self.asks.pop(k); break
                 if not job and room and not store.get('paused', False): p = store.one("select id from papers where status='wait' order by sort, id limit 1"); job = (p['id'], None) if p and p['id'] not in self.run else None
@@ -411,8 +484,11 @@ class Queue:
         while True:
             if pid in self.stop: raise Stopped
             with self.lock:
-                if sum(r.ai for r in self.run.values()) < max(1, int(store.get('parallel', 2))): self.run.setdefault(pid, Run()).ai = True; self.wake.set(); return
-            if not said: said = True; store.put(pid, step='等着让 AI 查', progress=0)
+                if sum(r.ai for r in self.run.values()) < max(1, int(store.get('parallel_ai', 6))): self.run.setdefault(pid, Run()).ai = True; self.run[pid].hold = False; self.wake.set(); return
+            if not said:
+                said = True; store.put(pid, step='等着让 AI 查', progress=0)
+                with self.lock: self.run.setdefault(pid, Run()).hold = True
+                self.wake.set()
             time.sleep(.5)
     def end(self, pid, q):
         store.event(pid, 'note', '已停下。'); store.put(pid, status='stop', step='')
@@ -423,7 +499,8 @@ class Queue:
             store.put(pid, status='read', step='读文件', progress=0, note='', seen=1); b = self.bench(pid); i = b.info
             if i['title'][0] and not p['doi'] and not p['batch'] and (p['title'].lower().endswith('.pdf') or p['title'].startswith('未命名')): store.put(pid, title=i['title'][0])
             if i['title'][1] and not p['doi']: store.put(pid, doi=i['title'][1])
-            store.put(pid, meta=json.dumps({**json.loads(p['meta'] or '{}'), 'names': i['names']}, ensure_ascii=False))
+            m = json.loads(p['meta'] or '{}'); was, now = m.get('names') or {}, json.loads(json.dumps(i['names'])); fresh = m.get('fresh') or []; same = bool(p['auto'] and fresh) and all(now.get(k) == v for k, v in was.items() if not (v if isinstance(v, str) else v[0]) in fresh)          # same: every table has the name that the earlier results call it by
+            store.put(pid, meta=json.dumps({**m, 'names': i['names']}, ensure_ascii=False))
             p = store.paper(pid)
             if p['doi'] and not json.loads(p['meta'] or '{}').get('people'): threading.Thread(target=who, args=(pid, p['doi']), daemon=True).start()
             elif p['doi']: corr(pid)
@@ -435,15 +512,18 @@ class Queue:
             if inside != bool(m.get('inside')): store.put(pid, meta=json.dumps({**m, 'inside': inside}, ensure_ascii=False))
             kinds.update(pid); p = store.paper(pid)
             if not i['cols'] and not i['pdf']: raise RuntimeError('没有读到数据表，也没有读到 PDF')
-            if not p['auto']: store.event(pid, 'note', f'读到 {i["sheets"]} 张表、{i["cols"]} 列数字、{i["pdf"]} 个 PDF。' + (f'有 {len(i["bad"])} 个文件没读成。' if i['bad'] else ''), bad=i['bad'][:40]); store.put(pid, status='check', step='基础检查', progress=0); A = b.ask('base'); keep(pid, A); store.put(pid, auto=json.dumps([{k: v for k, v in e.items() if k not in ('plots', 'scripts', 'marks')} for e in A], ensure_ascii=False, default=float)); store.event(pid, 'note', f'基础检查跑完，有 {len(A)} 条结果，其中 {sum(e.get("strength") == "强" for e in A)} 条数字上很不寻常。', auto=[e['id'] for e in A])
-            p = store.paper(pid); n = len(json.loads(p['auto'])); eng = store.get('engine', '')
+            if p['auto'] and fresh and same:
+                store.put(pid, status='check', step='只比对新加的文件', progress=0); A = base(pid, b, fresh); keep(pid, A); store.put(pid, did=kinds.did(pid), auto=json.dumps([*json.loads(p['auto']), *slim(A)], ensure_ascii=False, default=float), meta=json.dumps({k: v for k, v in json.loads(store.paper(pid)['meta'] or '{}').items() if k != 'fresh'}, ensure_ascii=False)); store.event(pid, 'note', f'以前比对过的数据没有再比，只比对了新加的 {"、".join(fresh)}，多了 {len(A)} 条结果。', auto=[e['id'] for e in A]); p = store.paper(pid)
+            elif not p['auto'] or fresh: store.event(pid, 'note', f'读到 {i["sheets"]} 张表、{i["cols"]} 列数字、{i["pdf"]} 个 PDF。' + (f'有 {len(i["bad"])} 个文件没读成。' if i['bad'] else ''), bad=i['bad'][:40]); store.put(pid, status='check', step='基础检查', progress=0); A = base(pid, b, None, True); keep(pid, A); store.put(pid, did=kinds.did(pid)); store.put(pid, auto=json.dumps(slim(A), ensure_ascii=False, default=float), meta=json.dumps({k: v for k, v in json.loads(store.paper(pid)['meta'] or '{}').items() if k != 'fresh'}, ensure_ascii=False)); store.event(pid, 'note', f'基础检查跑完，有 {len(A)} 条结果，其中 {sum(e.get("strength") == "强" for e in A)} 条数字上很不寻常。', auto=[e['id'] for e in A])
+            p = store.paper(pid); n = len(json.loads(p['auto'])); eng = by(pid).get('engine') or store.get('engine', '')
             if p['mode'] == 'base' and not p['batch'] and not (p['session'] or p['history']): store.put(pid, status='basic', step='', progress=0, seen=0); store.event(pid, 'note', '这篇是从命令行加的，程序自己没有让 AI 查。'); return
             if not eng: store.put(pid, status='basic', step='', progress=0, seen=0); store.event(pid, 'note', '还没有选 AI，只做了基础检查。到“设置”里选一个，再点“让 AI 查”。'); return
-            again = p['engine'] == eng and (p['session'] or p['history']); have = store.one("select count(*) n from findings where paper=? and withdrawn=''", pid)['n']; text = prompts.RESUME.format(n=have) if again else prompts.START.format(title=p['title'], doi=f'（{p["doi"]}）' if p['doi'] else '', n=n, extra=('\n用户的补充要求：' + p['link']) if p['link'] else ''); again or store.put(pid, session='', history=''); text += '' if again else ''.join(prompts.LACK[k] for k in (p['lack'] or '').split() if k in prompts.LACK); text += '' if again or not have else '\n这篇以前查过，后来又加了文件。已经记下的结论有：' + '；'.join(f['title'] for f in store.rows("select title from findings where paper=? and withdrawn=''", pid)) + '。不要重复记；新材料能改变这些结论的话，用 withdraw_finding 撤回，再重新记。'
+            again = p['engine'] == eng and (p['session'] or p['history']); have = store.one("select count(*) n from findings where paper=? and withdrawn=''", pid)['n']; text = prompts.RESUME.format(n=have) if again else prompts.START.format(title=p['title'], doi=f'（{p["doi"]}）' if p['doi'] else '', n=n, extra=('\n用户的补充要求：' + p['link']) if p['link'] else ''); again or store.put(pid, session='', history=''); text += '' if again else (prompts.LOOK if json.loads(p['meta'] or '{}').get('look') else '') + ''.join(prompts.LACK[k] for k in (p['lack'] or '').split() if k in prompts.LACK); text += '' if again or not have else '\n这篇以前查过，后来又加了文件。已经记下的结论有：' + '；'.join(f['title'] for f in store.rows("select title from findings where paper=? and withdrawn=''", pid)) + '。不要重复记；新材料能改变这些结论的话，用 withdraw_finding 撤回，再重新记。'; text += '' if again or not (fresh and same) else prompts.FRESH.format(files='、'.join(f'{k}（{v}）' for k, v in now.items() if v in fresh) or '、'.join(fresh))
+            if p['mode'] == 'base' and not again and not have and not any(e.get('strength') in ('强', '中') for e in json.loads(p['auto'])): store.put(pid, status='clean', step='', progress=0, seen=1); store.event(pid, 'note', '初筛没有发现明显的数字异常。按这一批的设置，没有让 AI 查。'); return
             if p['mode'] == 'base' and not again: store.put(pid, status='basic', step='', progress=0, seen=0); store.event(pid, 'note', '按这一批的设置，只做基础检查，没有让 AI 查。'); return
-            if p['mode'] == 'sift' and not again and not have and not any((e.get('strength') or ' ') in store.get('sift', '强') for e in json.loads(p['auto'])): store.put(pid, status='clean', step='', progress=0, seen=1); store.event(pid, 'note', '初筛没有发现明显的数字异常，按这一批的设置，没有让 AI 细查。需要的话点“让 AI 查”。'); return
+            if p['mode'] == 'sift' and not again and not have and not any((e.get('strength') or ' ') in ((store.one('select sift from batches where id=?', p['batch']) or {}).get('sift') or store.get('sift', '强')) for e in json.loads(p['auto'])): store.put(pid, status='clean', step='', progress=0, seen=1); store.event(pid, 'note', '初筛没有发现明显的数字异常，按这一批的设置，没有让 AI 细查。需要的话点“让 AI 查”。'); return
             self.turn(pid); store.put(pid, status='work', step='AI 开始查', progress=0, summary='', engine=eng)
-        else: store.put(pid, status='ask', step='AI 在想', progress=0); eng = store.get('engine', ''); text = prompts.ASK.format(q=q); (p['engine'] != eng) and store.put(pid, session='', history='', engine=eng); (p['session'] or p['history']) and p['engine'] == eng or (text := f'你之前查过这篇论文：{p["title"]}。总结：{p["summary"] or "无"}。用 overview 和 auto_check 可以重新看材料。\n\n' + text)
+        else: store.put(pid, status='ask', step='AI 在想', progress=0); eng = by(pid).get('engine') or store.get('engine', ''); text = prompts.ASK.format(q=q); (p['engine'] != eng) and store.put(pid, session='', history='', engine=eng); (p['session'] or p['history']) and p['engine'] == eng or (text := f'你之前查过这篇论文：{p["title"]}。总结：{p["summary"] or "无"}。用 overview 和 auto_check 可以重新看材料。\n\n' + text)
         def talk(text):
             if eng == 'api':
                 s = store.get('api') or {}
@@ -480,7 +560,7 @@ def corr(pid):
         if best and best['firm']: break
     p = store.paper(pid); m = json.loads(p['meta'] or '{}'); A = m.get('people') or []; old = {x['name'] for x in A if x.get('lead') and not x.get('pdf')}           # the DOI look-up may have finished meanwhile
     m['corr'] = {**best, 'db': sorted(old)} if best else dict(names=[], none=bool(F))
-    if best and best['firm']:
+    if best and best['firm'] and not m.get('checked'):                                  # checked: the marks were already compared with the article
         now = set(best['names']) | (old if best['left'] else set())
         for x in A: x['pdf'] = x['name'] in now and x['name'] not in old; x['lead'] = x['name'] in now
         for o in m.get('orgs') or []: o['lead'] = any(x['lead'] and o['name'] in x['orgs'] for x in A)
@@ -494,7 +574,7 @@ def who(pid, doi):
             W = refs.words(M['title']); F = front(pid)
             if F and len(W & refs.words(F)) < .8 * len(W): store.put(pid, doi='', meta=json.dumps({**json.loads(p['meta'] or '{}'), 'people': []}, ensure_ascii=False)); store.event(pid, 'note', f'从 PDF 里读到的 DOI（{doi}）是另一篇论文的，没有采用。作者和单位请看论文首页。'); return
             if re.search(r'\.[A-Za-z]\w{1,4}$', p['title']) or p['title'].startswith('未命名'): store.put(pid, title=M['title'])
-        store.put(pid, meta=json.dumps({**json.loads(p['meta'] or '{}'), **M}, ensure_ascii=False), journal=p['journal'] or M.get('journal') or '', year=p['year'] or M.get('year') or ''); corr(pid)
+        store.put(pid, meta=json.dumps({**json.loads(p['meta'] or '{}'), **M}, ensure_ascii=False), journal=journals.full(p['journal'] or M.get('journal')), date=p['date'] or M.get('date') or '', year=p['year'] or M.get('year') or ''); corr(pid)
     except Exception: pass
 def helper(q):
     """The directory helper answers one request. Its conversation is kept as paper 0."""
@@ -535,8 +615,12 @@ def try_key(which, v):
     if which == 'oa':
         b = b.get('rate_limit') or b; a, z = b.get('daily_budget_usd'), b.get('daily_remaining_usd'); return True, '可以用。' + (f'今天的免费额度 {a:g} 美元，还剩 {z:g} 美元。' if isinstance(a, (int, float)) and isinstance(z, (int, float)) else '')
     return True, '可以用，已经走付费通道。' if 'plus' in pool else '可以用，已经走较快的通道。' if 'polite' in pool else '对方收到了，但没有说明走的是哪个通道。'
-def renew(pid):
-    """New files came in: everything is read and checked again. Findings that were made keep their evidence, and new evidence gets new numbers."""
+def renew(pid, came=()):
+    """New files came in: everything is read and checked again. Findings that were made keep their evidence, and new evidence gets new numbers. When only the article came and the numbers were compared before, those results stay and only the article is compared."""
+    p = store.paper(pid); m = json.loads(p['meta'] or '{}'); K = {f['name']: f['kind'] for f in store.rows('select name, kind from files where paper=?', pid)}
+    if p['auto'] and came and all(K.get(n) == 'pdf' for n in came):
+        add = lambda L: [*(L or []), *(n for n in dict.fromkeys(came) if n not in (L or []))]; b = Q.idle.pop(pid, None); b and b.close(); store.put(pid, session='', history='', meta=json.dumps({**m, 'late': add(m.get('late')), 'fresh': add(m.get('fresh'))}, ensure_ascii=False)); return
+    if 'late' in m or 'fresh' in m: store.put(pid, meta=json.dumps({k: v for k, v in m.items() if k not in ('late', 'fresh')}, ensure_ascii=False))
     used = {e for f in store.rows('select evidence from findings where paper=?', pid) for e in json.loads(f['evidence'] or '[]')}
     for e in store.rows('select id from evidence where paper=?', pid): e['id'] in used or store.run('delete from evidence where paper=? and id=?', pid, e['id'])
     b = Q.idle.pop(pid, None); b and b.close(); store.put(pid, auto='', session='', history='')

@@ -2,6 +2,84 @@
 
 ## Unreleased
 
+- 每条结论配一张对照图：标出问题在整条曲线的哪里，把两段叠在一起，再画比值、随机数对照、从小到大排好以后的样子，或者列出只改了前几位的数。坐标轴写真实的量和单位。导出的网页和发帖图也用它。以前查完的论文，打开时会自动补上；原来每份证据的图收在下面，点开还能看
+- AI 可以自己安排对照图画什么、写哪句话，例如再放一组正常的数据作对照
+- 随机数的图和说明里，“平滑的曲线”改叫“拟合曲线”
+- 复制查得更全：同一条曲线乘系数或加减一个数以后只改几处、一段一段各乘一个系数、一段抬高后又贴一次、小表里一组乘 0.95 就成了另一组、整体加减以后再把个别点改整数，以前查不出或只报“中”，现在都能查
+- 看着像换算单位、归一化的，不再直接略过，标成“中”或“弱”，并写明为什么可能是正常的；同类太多时，把其余的位置也列出来
+- 随时间测的电压、温度，还有透过率，以前当成坐标或时间跳过，现在也查；两列都叫同一个量、上面写着不同样品时，会按不同样品来比
+- 随机数查得更全：不管用哪种办法平滑过的（高斯、Savitzky-Golay、低通滤波等），还有加完以后截到 0、100 这类上下限的，以前对不上，现在都能查；三次重复的数据有截断时，避开截断的点再比
+- 用 Claude Code 或 Codex 查时，模型和推理强度可以在设置里直接选，不用自己打名字；论文标题下面会写明是用哪个模型、哪一档查的
+- 命令行版加了 `rawcheck config`，可以看和改设置，和窗口用的是同一套
+- 总览分成几个标签页，不用一直往下拉；有疑点的论文按级别分开，每级都能收起
+- 左边的列表可以按级别、最近动过的时间、发表时间、期刊排序，一、二、三级用不同颜色；论文有几千篇时也不卡
+- 没查成的论文按具体原因分开列。AI 拒绝查的会写明是哪个模型、原话是什么，可以只给这一篇换个 AI 再查
+- 统计可以只看有疑点的论文；期刊的缩写和全称算成同一个
+- “先初筛”的批次，哪些交给 AI 在加这一批时选，默认有一点可疑就交
+- 导出疑点清单时，按论文里最严重的疑点选级别，选中的论文整篇导出，较轻的疑点也带上；默认只勾一级
+- 证据里可以放图片，导出的网页也带上
+- 作者名以期刊登记的为准，改正数据库认错人的情况
+- 修正：同时有二级和三级疑点的论文，总览里会算成三级
+- 数据太多的论文，基础检查默认最多查 60 分钟，到时间先停，写明数据有多大、查到哪一步，可以多给时间再查
+- 缺正文的论文按“查出疑点”“没查出异常”“还没查完”分开，可以只补有疑点的；每篇写上期刊和日期
+- 左边列表每一行更紧凑，写上年份和期刊
+- “没发现问题”的论文写明查过哪几样，可以多选着筛：AI 读过正文、原始数据、正文的图和表、补充材料的图和表
+- 左边列表和右边结论的宽度可以拖动调整，会记住；双击恢复
+- 比对数字和让 AI 查分开排队：默认同时比对 4 篇、AI 查 6 篇，等 AI 的不再挡住后面的
+- 总览里有疑点的、没发现问题的论文都可以按期刊、年份、核对进度筛选，可以搜索和排序
+- 查过的论文补上正文，以前比对过的数据不再重比，只比对正文，然后直接让 AI 查
+- 停下的论文单独一类，不再混在“没查成”里找不到
+- 只做初筛的清单：有异常的单独列出来，可以挑着让 AI 查；没有异常的算进“没发现问题”
+- 长清单不再一口气全下载：等着比对的有 60 篇就先停一停，免得占满硬盘
+- 统计里加了三样：论文走到哪一步、期刊和年份对比、补正文带来了什么
+- 没发现问题的论文写明初筛过什么、AI 有没有读过正文，带篇数和比例
+- 统计可以选哪些级别算有疑点，默认不算三级
+- 没有数据可以比对的论文，可以让 AI 识图深度调查：一张张看图、读数，再和正文、表格对
+- 文件列表里点文件名就能看：PDF、图片、文本在新标签页打开，表格用 Excel 打开；拿不准是不是这篇的文件，可以先打开看再选
+- 超过大小限制的文件会列在论文下面，可以选上照样下载
+- 下载用的浏览器窗口关掉再打开，学校的登录还在；下载列表里显示正常的文件名
+- 修正：在下载窗口里点下载的 PDF 被说成“读不出文字”
+- 修正：付费论文的网页摘要会被当成正文，没有标“缺正文”
+
+- Every finding comes with a comparison figure: where on the curve the problem is, the two stretches on top of each other, and then the ratio, the random numbers, the values sorted by size, or a table of values that differ only in the first digits. The axes carry the real quantities and units. Exported pages and post pictures use it too. Papers checked earlier get theirs when they are opened; the chart of each piece of evidence is still there, folded below
+- The AI can choose what the figure shows and what is written above it, for example to add a normal case for comparison
+- In charts and texts about random numbers, the “smooth curve” is now called the “fitted curve”
+- Finds more kinds of copies: one curve times a factor or plus a constant with a few places changed, pieces that each have their own factor, a stretch raised and used again, a group in a small table that is another one times 0.95, and a constant added everywhere with single points changed by whole numbers. These were missed or marked as medium before
+- What looks like a change of units or a normalization is no longer passed over. It is marked as medium or weak, with the normal reason it may have; when there are many of a kind, the places of the others are listed too
+- Voltage or temperature measured over time, and transmission, used to be taken for axes and are now checked; columns with the same quantity under different sample names are compared as different samples
+- Finds more random numbers: noise that was smoothed in whatever way (Gaussian, Savitzky-Golay, low-pass filters and others), and values that were cut off at limits such as 0 and 100. For repeats, the rows that stand at a limit are left out of the comparison
+- With Claude Code or Codex, the model and the effort can now be picked from lists in the settings. The line under a paper's title says which model and effort it was checked with
+- New command `rawcheck config`: see and change the settings, the same ones that the window uses
+- The overview is divided into tabs, so there is no long page to scroll. Papers with findings are grouped by level, and each group folds
+- The list on the left can be sorted by level, by latest activity, by date or by journal, and the three levels have different colours. It stays quick with thousands of papers
+- Papers that were not checked are listed by the exact reason. When an AI refused, you see which model it was and what it said, and you can try another AI for that one paper
+- The statistics can show only papers with findings; short and full journal names count as one journal
+- For lists with a quick screen first, what goes to the AI is chosen when the list is added. By default anything slightly suspicious does
+- The exported problem list picks papers by their worst finding, and a paper that is chosen comes with all its findings. Only level 1 is ticked at first
+- Evidence can contain pictures, which also go into the exported page
+- Authors' names follow what the publisher registered, which corrects people the database got wrong
+- Fixed: a paper with both level 2 and level 3 findings was counted as level 3 in the overview
+- With a mountain of data, the basic checks of one paper stop after 60 minutes by default. You see how much data there is and how far they got, and can give it more time
+- Papers without their article are grouped into those with findings, those with nothing unusual and those not finished, so you can get the first ones only; each shows its journal and date
+- The rows of the list on the left are tighter and show year and journal
+- Papers without findings say what was checked, and you can filter by it: article read by the AI, original data, figures and tables in the article, figures and tables in the supplement
+- The widths of the list and of the findings can be dragged and are remembered; a double-click resets them
+- Comparing numbers and the AI have queues of their own: by default 4 papers are compared and 6 are with the AI at a time, and papers that wait for the AI no longer block the others
+- In the overview, papers with findings and those with nothing found can be filtered by journal, year and progress, searched, and sorted
+- When the article is added to a paper that was checked before, only the article is compared; the AI then starts right away
+- Papers that you stopped have a group of their own and are no longer lost among those not checked
+- Lists that only get the first check: papers with something unusual are listed by themselves, so you can pick which ones the AI reads
+- A long list is no longer downloaded all at once: with 60 papers waiting to be compared, downloading pauses so the disk does not fill up
+- Three new statistics: how far the papers got, journals and years side by side, and what adding the article brought
+- Papers with nothing found show what the first check covered and whether the AI read the article, with numbers and shares
+- Choose which levels count as findings in the statistics; Level 3 is left out by default
+- Papers without data to compare: the AI can study the figures one by one, read the numbers, and compare them with text and tables
+- Click a file's name to see it: PDFs, pictures and text open in a new tab, tables in Excel. A file that may not belong to the paper can be looked at before you choose
+- Files above the size limit are listed with the paper, and you can download them anyway
+- Your library sign-in is still there when the download window is closed and opened again, and its list of downloads shows proper file names
+- Fixed: PDFs downloaded with a click in that window were said to have no readable text
+- Fixed: the abstract page of a paper behind a paywall was taken for the article
+
 ## 1.0.0 - 2026-12-23
 
 - 随机数查得更全：先平滑过的、一步步累加的、围着平均线加上去的，还有程序先抽过别的随机数再画图的，以前查不出，现在都能查
