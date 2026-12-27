@@ -114,7 +114,7 @@ Papers checked on another computer can be packed with `rawcheck pack result.zip`
 
 ## Faster with a graphics card
 
-With an NVIDIA card, the search for random numbers can run on the card, which saves time on long lists. For 17 papers searched together the processor took about 6.5 minutes and an RTX 5070 about 4 minutes, with exactly the same results.
+With an NVIDIA card, the search for random numbers can run on the card, which saves time on long lists. For 17 papers searched together the processor took about 5 minutes 15 seconds and an RTX 5070 about 2.5 minutes, with exactly the same results.
 
 1. Open "Settings, Batches and downloads" and click **Install the component**. RawCheck finds the card, downloads what it needs and tries it out; you do not have to install CUDA. On the command line: `rawcheck gpu install`.
 2. From then on it is used by itself. Without a suitable card, or if something goes wrong, the processor takes over.
