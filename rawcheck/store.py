@@ -35,12 +35,14 @@ def rows(q, *a): return [dict(r) for r in db().execute(q, a).fetchall()]
 def one(q, *a): r = db().execute(q, a).fetchone(); return dict(r) if r else None
 def paper(i): return one('select * from papers where id=?', i)
 def put(i, **k): run(f'update papers set {", ".join(f"{x}=?" for x in k)} where id=?', *k.values(), i)
-def codes(p, text):
+def codes(p, text, en=None):
     """What the short codes in a text stand for: P1 is a PDF, S28 a sheet."""
     import os, re; N = json.loads(p['meta'] or '{}').get('names') or {}; o = []
     for k in dict.fromkeys(re.findall(r'(?<![A-Za-z0-9.])([PS]\d{1,3})(?=\s*(?:!|第|[,，、;；.。)）]|$|\s))', text)):
         v = N.get(k)
-        if v: o.append((k, (lang.T('论文正文') if v in ('正文.pdf', 'Article.pdf') else os.path.basename(v)) if isinstance(v, str) else lang.T(f'{os.path.basename(v[0])} 的工作表“{v[1]}”') if v[1] else os.path.basename(v[0])))
+        if not v: continue
+        f, sh = (v, '') if isinstance(v, str) else v; f = lang.T('论文正文', en) if f in ('正文.pdf', 'Article.pdf') else os.path.basename(f); g = re.fullmatch(r'第(\d+)页', sh or '')          # curves read from a page of a PDF: that is no worksheet
+        o.append((k, lang.T(f'{f} 第 {g[1]} 页图里的曲线', en) if g else lang.T(f'{f} 的工作表“{sh}”', en) if sh else f))
     return o
 def spend(i, new=0, hit=0, make=0, out=0, cost=0, letter=False):
     """Tokens: read fresh, read from the AI's cache, written to the cache, produced. Letters are kept apart from the investigation."""

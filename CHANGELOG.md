@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+## 1.1.0 - 2026-12-27
+
+- 可以用英伟达显卡比对随机数，查长清单省约四成时间，结果不变。在“设置 → 批量和下载”里点一下就能装上组件（下载约 713 MB），命令行版是 `rawcheck gpu install`；没有显卡或出错时自动用处理器
+- 命令行版能查一整份清单了：`rawcheck batch 清单.txt`，走的是和窗口同一个队列，`rawcheck wait` 等它查完并报进度
+- 可以在另一台电脑或 Linux 服务器上查，再并回来：`rawcheck pack` 把查完的论文打成一个文件，`rawcheck merge` 合并进来，已有的结论不会被覆盖，合并前自动备份；两边的程序或设置不一样时会提醒
+- `rawcheck config --save` 和 `--from` 可以把设置带到另一台电脑，`rawcheck free` 清掉没有异常的论文下载的文件
+- 没有选 AI 时，只比对数字的清单也会把“没有异常”和“有异常”分开
+- 修正：查过的论文自动下载到正文以后，新正文有时没有比对
+- 信和附件只用一种语言，跟着收件人走，不跟界面走：写给国外期刊和 PubPeer 的，正文、证据 PDF、对照图、配图文件名全是英文；译不全时不出半成品，会说明原因，再点一次接着译
+- 英文信里不再出现“第 60 页”这类程序自己起的表名；论文自己的中文文件名、列名照抄
+- 给别人的附件不再带内部的级别、核对状态和清单备注
+- 修正：PubPeer 的配图只有上半截；PDF 里对照图跨页时下半截被盖住；补图编号写成 “Figure S46 –” 时找不到原图
+- 换了界面语言以后，以前用另一种语言写的结论可以一键翻译；程序自带的说明补齐了漏掉的英文
 - 每条结论配一张对照图：标出问题在整条曲线的哪里，把两段叠在一起，再画比值、随机数对照、从小到大排好以后的样子，或者列出只改了前几位的数。坐标轴写真实的量和单位。导出的网页和发帖图也用它。以前查完的论文，打开时会自动补上；原来每份证据的图收在下面，点开还能看
 - AI 可以自己安排对照图画什么、写哪句话，例如再放一组正常的数据作对照
 - 随机数的图和说明里，“平滑的曲线”改叫“拟合曲线”
@@ -20,7 +33,11 @@
 - 证据里可以放图片，导出的网页也带上
 - 作者名以期刊登记的为准，改正数据库认错人的情况
 - 修正：同时有二级和三级疑点的论文，总览里会算成三级
-- 数据太多的论文，基础检查默认最多查 60 分钟，到时间先停，写明数据有多大、查到哪一步，可以多给时间再查
+- 数据太多的论文，先估一下比对要多久，超过上限（默认 30 分钟）就不开始，写明数据有多大，可以多给时间再查；读文件太久或太占内存也会停
+- 比对随机数快了很多：几篇论文合在一起比，每篇的结果和单独查时一样
+- 出版社网站出故障时，论文放回队里，过一会儿自动再试，不再算成“没拿到文件”
+- 修正：论文还在读文件时，点“停下”不管用；查完以后临时文件一直占着硬盘
+- 修正：截断过的 Stata、SAS、Excel 随机数，有时认错种子而漏掉
 - 缺正文的论文按“查出疑点”“没查出异常”“还没查完”分开，可以只补有疑点的；每篇写上期刊和日期
 - 左边列表每一行更紧凑，写上年份和期刊
 - “没发现问题”的论文写明查过哪几样，可以多选着筛：AI 读过正文、原始数据、正文的图和表、补充材料的图和表
@@ -41,6 +58,17 @@
 - 修正：在下载窗口里点下载的 PDF 被说成“读不出文字”
 - 修正：付费论文的网页摘要会被当成正文，没有标“缺正文”
 
+- An NVIDIA graphics card can do the search for random numbers, which saves about 40% of the time on long lists with the same results. One click under Settings, Batches and downloads installs the component (a download of 713 MB); on the command line it is `rawcheck gpu install`. Without a card, or if something goes wrong, the processor does the work
+- The command line can check a whole list: `rawcheck batch list.txt` puts it into the same queue as the window, `rawcheck wait` waits for it and says how far it is
+- Papers can be checked on another computer and brought back: `rawcheck pack` puts the results into one file, `rawcheck merge` brings them in. Findings you have are never overwritten, the data base is copied first, and you are told when the two sides had other versions or settings
+- `rawcheck config --save` and `--from` carry the settings to another computer; `rawcheck free` deletes the downloaded files of papers with nothing odd
+- Lists that are only compared, without an AI, are also divided into papers with and without unusual numbers
+- Fixed: an article that was downloaded for a paper checked before was sometimes not compared
+- Letters and attachments keep to one language, that of the reader and not that of the window: for foreign journals and PubPeer the text, the evidence PDF, the figures and the file names are all in English. If something could not be translated, no half-finished file is made; you see why, and a second click goes on
+- Letters no longer contain table names that the program made up. File and column names of the paper stay as they are
+- Attachments for others no longer show internal levels, review marks or list remarks
+- Fixed: pictures for PubPeer showed only the upper half, figures across two pages of the PDF were cut off, and the original figure was not found when a number was written like "Figure S46 –"
+- Findings written in the other language can be translated with one click after the language is changed
 - Every finding comes with a comparison figure: where on the curve the problem is, the two stretches on top of each other, and then the ratio, the random numbers, the values sorted by size, or a table of values that differ only in the first digits. The axes carry the real quantities and units. Exported pages and post pictures use it too. Papers checked earlier get theirs when they are opened; the chart of each piece of evidence is still there, folded below
 - The AI can choose what the figure shows and what is written above it, for example to add a normal case for comparison
 - In charts and texts about random numbers, the “smooth curve” is now called the “fitted curve”
@@ -59,7 +87,11 @@
 - Evidence can contain pictures, which also go into the exported page
 - Authors' names follow what the publisher registered, which corrects people the database got wrong
 - Fixed: a paper with both level 2 and level 3 findings was counted as level 3 in the overview
-- With a mountain of data, the basic checks of one paper stop after 60 minutes by default. You see how much data there is and how far they got, and can give it more time
+- With a mountain of data, the time is estimated first. Above the limit (30 minutes by default) the comparison does not start; you see how much data there is and can give it more time. Reading that takes too long or too much memory stops as well
+- The search for random numbers is much faster: several papers are searched together, and each gets the same results as alone
+- When a publisher's site is out of order, papers go back into the queue and are tried again later instead of being marked as having no files
+- Fixed: a paper could not be stopped while its files were being read, and temporary files stayed on the disk after a check
+- Fixed: random numbers of Stata, SAS and Excel that were cut off at a limit were sometimes given the wrong seed and missed
 - Papers without their article are grouped into those with findings, those with nothing unusual and those not finished, so you can get the first ones only; each shows its journal and date
 - The rows of the list on the left are tighter and show year and journal
 - Papers without findings say what was checked, and you can filter by it: article read by the AI, original data, figures and tables in the article, figures and tables in the supplement

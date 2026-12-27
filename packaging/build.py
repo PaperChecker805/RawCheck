@@ -10,6 +10,10 @@ S = os.pathsep; A = [sys.executable, '-m', 'PyInstaller', '--noconfirm', '--clea
 for f in ('other_x2000.f32', 'other_names.txt'): A += ['--add-data', os.path.join(H, 'rawcheck', 'engine', 'tables', f) + S + 'tables']
 own = [f[:-3].replace(os.sep, '.') for f in glob.glob('rawcheck/**/*.py', recursive=True) if 'engine' not in f and '__' not in f] + [os.path.basename(f)[:-3] for f in glob.glob('rawcheck/engine/*.py')]      # the engine goes by plain names
 for m in (*own, 'websocket', 'scipy.special', 'scipy.stats', 'scipy.io', 'h5py', 'xlrd', 'pypdfium2', 'pdfplumber', 'lxml.etree'): A += ['--hidden-import', m]
+import numpy, pkgutil                                                                    # the library for the graphics card is fetched later (ai/gpu.py) and brings neither Python's own modules nor NumPy: what the program itself does not import has to be here for it
+LEAVE = {'tkinter', 'turtle', 'turtledemo', 'idlelib', 'test', 'lib2to3', 'ensurepip', 'venv', 'msilib', 'this', 'antigravity', 'pydoc_data'}; MORE = [m for m in sorted(sys.stdlib_module_names - LEAVE) if m[0] != '_']
+for p in (numpy, *map(__import__, ('concurrent', 'ctypes', 'email', 'importlib', 'json', 'logging', 'multiprocessing', 'unittest', 'urllib', 'zipfile'))): MORE += [m.name for m in pkgutil.walk_packages(p.__path__, p.__name__ + '.', onerror=lambda n: None) if not any(x.startswith('_') or x in ('tests', 'conftest', 'distutils') for x in m.name.split('.')[1:])]
+for m in MORE: A += ['--hidden-import', m]
 for m in ('tkinter', 'matplotlib', 'pytest', 'IPython', 'pandas', 'setuptools'): A += ['--exclude-module', m]
 L = ['这个程序用到下面这些开源组件，感谢它们的作者。\n']
 for n in ('numpy', 'scipy', 'lxml', 'h5py', 'xlrd', 'websocket-client', 'flask', 'werkzeug', 'jinja2', 'click', 'blinker', 'itsdangerous', 'markupsafe', 'pypdfium2', 'pdfplumber', 'pdfminer.six', 'pillow', 'cryptography', 'cffi', 'charset-normalizer', 'pyinstaller'):

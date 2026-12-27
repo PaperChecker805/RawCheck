@@ -44,16 +44,22 @@ class Bench:
     def library(self):
         if self.lib is None: self.lib = scan.Library(tick=lambda f: self.tick(f, '准备随机数表'))
         return self.lib
-    def base(self, only=None, fresh=False):
+    def _part(self, only): new = self.auto is not None and set(only or ()); return lambda f: not new or f in new or f.split(' / ')[0] in new
+    def need(self, only=None, fresh=False):
+        """What the search for random numbers needs of this paper, so that several papers can be searched together."""
+        if fresh: self.auto = None
+        if self.auto is not None and not only or 'rng' not in (os.environ.get('WB_CHECKS') or 'rng').split(','): return [], []
+        mine = self._part(only); C = [k for k in self.cols if mine(k.file) and len(k.v) >= 6 and np.ptp(k.v) > 0]; return [k.v[:20000] for k in C], self.repeats(C)
+    def base(self, only=None, fresh=False, hits=None):
         """only: names of files that came later. They are compared, and what is known about the others stays. fresh: forget what is known."""
         if fresh: self.auto = None
         if self.auto is not None and not only: return self.auto
-        new = self.auto is not None and set(only); mine = lambda f: not new or f in new or f.split(' / ')[0] in new
-        out = []; on = set((os.environ.get('WB_CHECKS') or 'rng,copy,scale,rep,typed,curve').split(',')); lib = self.library() if 'rng' in on else None; C = [k for k in self.cols if mine(k.file) and len(k.v) >= 6 and np.ptp(k.v) > 0]; keep = {id(k): k.u for k in self.cols}
+        new = self.auto is not None; mine = self._part(only)
+        out = []; on = set((os.environ.get('WB_CHECKS') or 'rng,copy,scale,rep,typed,curve').split(',')); lib = self.library() if 'rng' in on and hits is None else None; C = [k for k in self.cols if mine(k.file) and len(k.v) >= 6 and np.ptp(k.v) > 0]; keep = {id(k): k.u for k in self.cols}
         t0 = time.time()
         def left(f):                                                                      # say how long it will take when it takes long
             s = (time.time() - t0) / f * (1 - f) if f > .04 else 0; self.tick(f, f'比对随机数，还要约 {round(s / 60)} 分钟' if s > 90 else '比对随机数')
-        H = [] if lib is None else scan.find_all([(i, k.v[:20000]) for i, k in enumerate(C)], lib, log=lambda *a: None, tick=left, groups=self.repeats(C))
+        H = hits or [] if lib is None else scan.find_all([(i, k.v[:20000]) for i, k in enumerate(C)], lib, log=lambda *a: None, tick=left, groups=self.repeats(C))
         G = defaultdict(list)
         for h in H: G[(C[h['key']].file, C[h['key']].sheet, h['stream'], h['how'] in ('back', 'mean', 'pair') and h['how'])].append(h)
         for (f, s, name, _), L in sorted(G.items(), key=lambda t: min(h['chance'] for h in t[1]))[:60]: out.append(self.random_ev(C, L))

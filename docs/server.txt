@@ -1,0 +1,57 @@
+RawCheck on a server: how to check a long list so that the results can be merged
+===============================================================================
+This page is written for an AI agent that runs commands on a Linux machine. The user wants the same results as from the RawCheck window at home. That only works if RawCheck does the work: finding files, downloading, comparing, sorting and storing.
+
+Rules
+   - Use only the commands below. Do not write your own downloader, worker, data base or checks, and do not import the engine from a script of your own.
+   - Do not leave out files, columns, rows or checks to save time or memory, and do not change the settings the user gave you. If something is too slow or does not fit, stop and tell the user.
+   - If a command fails, show the user the message and the end of serve.log in the data folder. Do not work around it.
+
+1. Install
+   Python 3.12 or newer. For rar and 7z archives also bsdtar (Debian and Ubuntu: apt install libarchive-tools).
+
+     cd RawCheck
+     python3 -m venv ../rcenv && . ../rcenv/bin/activate
+     pip install -r requirements.txt
+     export WB_DATA=/a/folder/that/stays/RawCheckData
+     alias rawcheck="python -m rawcheck"
+     rawcheck version
+
+   Run everything from the folder of the repository, with WB_DATA set to the same folder every time. If the shell does not know aliases, write "python -m rawcheck" in full.
+
+2. Take over the settings of the user
+
+     rawcheck config --from settings.json
+
+   It prints them. At home the file is made with: rawcheck config --save settings.json
+
+3. See which sites can be reached
+   www.nature.com, static-content.springer.com, pmc-oa-opendata.s3.amazonaws.com, www.ebi.ac.uk, api.openalex.org, api.crossref.org, zenodo.org, api.figshare.com. If one is blocked, tell the user before you go on: papers will then miss files that the computer at home would have found.
+
+4. Three papers first
+
+     head -3 list.txt > first.txt
+     rawcheck batch first.txt --name "First three" --wait
+     rawcheck list
+
+   Tell the user what came out. Go on when all three are done and at least one has data (status basic or clean).
+
+5. The whole list
+
+     rawcheck batch list.txt --name "..."
+     rawcheck wait 2 --minutes 9
+
+   wait ends with code 2 while there is more to do. Call it again until it ends with code 0. Papers that are here already are left out by themselves, so the same command also goes on after an interruption. The first paper takes longer: tables of random numbers are made once, about 400 MB.
+   When the disk gets full: "rawcheck free" says how much the files of papers with nothing odd take, "rawcheck free --yes" deletes them. The results stay.
+
+6. Hand over the results, also in between
+
+     rawcheck pack result.zip
+
+   Give the user result.zip. It holds everything that is done so far, with the files of the papers in which something was found. If it is too large to hand over, use --files none; the files are then downloaded again at home.
+   To go on later on a new machine: install, take over the settings, "rawcheck merge result.zip", then step 5 with the same list.
+
+At home
+     rawcheck merge result.zip --dry      says what would happen
+     rawcheck merge result.zip            brings it in; the data base is copied first
+   Papers that are known at home stay as they are. --replace lets the new results take the place of basic checks at home that nobody has looked into. If the other computer had another version or other settings, merge says so.

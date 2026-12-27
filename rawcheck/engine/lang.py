@@ -1,5 +1,6 @@
 """English for everything the program itself says. The page and the program share one table, web/en.txt: one line per sentence, "Chinese => English", with {} for the parts that change."""
-import os, re
+import os, re, threading
+_lock = threading.RLock()                                                              # _tr marks a sentence while it works on it: another thread must not see that mark
 Z = re.compile('[一-鿿]'); EN = [False]; _E = {}; _P = []; _C = {}
 def load(path):
     _E.clear(); _P.clear(); _C.clear()
@@ -8,7 +9,7 @@ def load(path):
         if ' => ' not in l or l.startswith('#'): continue
         for x, y in forms(*(q.replace('\\n', '\n') for q in l.split(' => ', 1))):
             if '{}' not in x: _E.setdefault(x, y); continue
-            L = x.split('{}'); _P.append((max(L, key=len), re.compile(''.join(re.escape(q) + ('' if n == len(L) - 1 else r'(.*)' if n == len(L) - 2 and not L[-1] else r'([^。；：\n]*?[。：]?)') for n, q in enumerate(L)) + r'\Z', re.S), y, sum(map(len, L))))
+            L = x.split('{}'); _P.append((max(L, key=len), re.compile(''.join(re.escape(q) + ('' if n == len(L) - 1 else r'(.*)' if n == len(L) - 2 and not L[-1] else r'([^”]*)' if q[-1:] == '“' and L[n + 1][:1] == '”' else r'([^。；：\n]*?[。：]?)') for n, q in enumerate(L)) + r'\Z', re.S), y, sum(map(len, L))))          # a column name in quotation marks may hold anything
     _P.sort(key=lambda p: -p[3])
 def forms(a, b):
     """The sentence as given, and without a comma in front or a stop behind: sentences are taken apart at those."""
@@ -53,19 +54,42 @@ def _parts(k, deep):
     if a and None not in a: return f'{a[0]} ({a[1]}){a[2]}'
     z = {'。': '.', '；': ';', '：': ':', '，': ','}.get(k[-1]); q = _tr(k[:-1], deep + 1) if z and len(k) > 1 else None
     return q.rstrip('.') + z if q else dirty
-def to_en(s): return s if not isinstance(s, str) or not Z.search(s) else (lambda r: s if r is None else r if Z.search(r) else r.replace('、', ', '))(_tr(s))
-def T(s): return to_en(s) if EN[0] else s
-FIT = lambda s: re.sub('减掉曲线，', '减掉拟合曲线，', re.sub('平滑的曲线', '拟合曲线', s or ''))                      # what earlier versions called it
-def evidence(e):
+# names that the program itself gives to what it reads from a PDF. They can turn up inside any sentence
+NAMES = ((re.compile(r'散点(\d+) ([横纵])坐标'), lambda m: f'scatter {m[1]} {"x" if m[2] == "横" else "y"} values'), (re.compile(r'曲线(\d+)(?: 第(\d+)段（往([左右])）)?'), lambda m: f'curve {m[1]}' + (f' part {m[2]} (going {"right" if m[3] == "右" else "left"})' if m[2] else '')), (re.compile(r'第(\d+)页(?: 表(\d+))?'), lambda m: f'page {m[1]}' + (f' table {m[2]}' if m[2] else '')), (re.compile(r'(?<![\w一-鿿])正文\.pdf'), lambda m: 'Article.pdf'))
+def names(s):
+    for p, f in NAMES: s = p.sub(f, s)
+    return s
+MARKS = ((re.compile(r' *（'), ' ('), (re.compile(r'）(?=\w)'), ') '), (re.compile('）'), ')'), (re.compile(r'[，、](?=\S)'), ', '), (re.compile('[，、]'), ','), (re.compile(r'；(?=\S)'), '; '), (re.compile('；'), ';'), (re.compile(r'：(?=\S)'), ': '), (re.compile('：'), ':'), (re.compile(r'。(?=[^\s”")])'), '. '), (re.compile('。'), '.'), (re.compile(r'(^|\n) \('), r'\1('))
+def marks(s):
+    """English punctuation in an English text"""
+    for p, r in MARKS: s = p.sub(r, s)
+    return s
+LINES = re.compile(r'“[^”]*”|（[^（）]*）')                                             # a column name can run over two lines
+def to_en(s):
+    if not isinstance(s, str): return s
+    if not Z.search(s): return s if not re.search('[（），；：。、]', s) else marks(s)
+    k = LINES.sub(lambda m: m[0].replace('\n', ' '), names(s)); m = re.match(r'[ST]\d+ (?=.*[一-鿿])', k, re.S); a = m[0] if m else ''; k = k[len(a):]          # the number of the table stands in front of the sentence
+    if not Z.search(k): return marks(a + k)
+    with _lock: r = _tr(k)
+    r = a + (k if r is None else r); return r if Z.search(r) else marks(r)
+def whole(s):
+    """English, or None when any Chinese would be left in it"""
+    r = to_en(s); return None if Z.search(r or '') else r
+def T(s, en=None): return to_en(s) if (EN[0] if en is None else en) else s                # en: the language of the document if it is not that of the window
+FIT = lambda s: re.sub('减掉曲线，', '减掉拟合曲线，', re.sub('平滑的曲线|平缓走势', '拟合曲线', s or ''))                      # what earlier versions called it
+def evidence(e, en=None):
     """One piece of evidence for display, in English if that is the language."""
     if e.get('kind') == '随机数': e = dict(e, text=FIT(e.get('text')), **({'plots': [dict(p, name=FIT(p.get('name'))) for p in e['plots']]} if e.get('plots') else {}))
-    if EN[0]: e = dict(e, loc=to_en(e.get('loc') or ''), title=to_en(e.get('title') or ''), text=to_en(e.get('text') or ''), **({'plots': [dict(p, name=to_en(p.get('name') or '')) for p in e['plots']]} if e.get('plots') else {}))
+    if EN[0] if en is None else en: e = dict(e, loc=to_en(e.get('loc') or ''), title=to_en(e.get('title') or ''), text=to_en(e.get('text') or ''), **({'plots': [dict(p, name=to_en(p.get('name') or '')) for p in e['plots']]} if e.get('plots') else {}), **({'pics': [dict(p, name=to_en(p.get('name') or '')) for p in e['pics']]} if e.get('pics') else {}), **({'sheet': to_en(e['sheet'])} if e.get('sheet') else {}), **({'scripts': {k: script(v) for k, v in e['scripts'].items()}} if e.get('scripts') else {}))
     return e
-def figure(f):
-    """A comparison figure in English. What the AI wrote above a chart is in the language of the user already."""
-    if not f or not EN[0]: return f
-    t = to_en; return dict(f, src=t(f.get('src') or '').replace('，', ', ').replace('；', '; '), panels=[dict(p, t=t(p['t']), **({k: t(p[k]) for k in ('x', 'y', 'note') if p.get(k)}), **({'s': [dict(q, name=t(q.get('name') or '')) for q in p['s']]} if p.get('s') else {}), **({'bands': [[a, b, t(n)] for a, b, n in p['bands']]} if p.get('bands') else {}), **({'table': [[t(c) if isinstance(c, str) else c for c in r] for r in p['table']]} if p.get('table') else {})) for p in f['panels']])
-def page(h): return re.sub(r'>([^<>]*[一-鿿][^<>]*)<', lambda m: '>' + to_en(m[1]) + '<', h) if EN[0] else h      # the text of a report page
+def script(t):
+    """The scripts are in English in any case; only their first line names the file and the page."""
+    a, b, c = (t or '').partition('\n'); return names(a) + b + c
+def figure(f, en=None, t=None):
+    """A comparison figure in English. t: what turns one text into English; every text of the figure goes through it."""
+    if not f or not (t or (EN[0] if en is None else en)): return f
+    t = t or to_en; return dict(f, src=t(f.get('src') or ''), panels=[dict(p, t=t(p['t']), **({k: t(p[k]) for k in ('x', 'y', 'note') if p.get(k)}), **({'s': [dict(q, name=t(q.get('name') or '')) for q in p['s']]} if p.get('s') else {}), **({'bands': [[a, b, t(n)] for a, b, n in p['bands']]} if p.get('bands') else {}), **({'table': [[t(c) if isinstance(c, str) else c for c in r] for r in p['table']]} if p.get('table') else {})) for p in f['panels']])
+def page(h, en=None): return re.sub(r'>([^<>]*[一-鿿][^<>]*)<', lambda m: '>' + to_en(m[1]) + '<', h) if (EN[0] if en is None else en) else h      # the text of a report page
 SUP = str.maketrans('-0123456789', '⁻⁰¹²³⁴⁵⁶⁷⁸⁹')
 def luck(p, sure=-3):
     """p: log10 of the probability that a match is chance. In words, with the lottery (1 in 17,721,088) for scale. Above `sure` it may be a coincidence."""

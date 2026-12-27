@@ -8,6 +8,8 @@ DATA = {'xlsx', 'xls', 'xlsm', 'csv', 'txt', 'dat', 'tsv', 'xy', 'mat', 'fig', '
 JUNK = re.compile(r'movie|video|audio|animation|mnist|cifar|imagenet|checkpoint|weights|\.pt\b|\.pth|\.ckpt|\bgds\b|\.gds|\.stl|firmware|environment\.ya?ml|requirements\.txt|licen[cs]e', re.I)
 UA = 'Mozilla/5.0 (compatible; rawcheck/1.0)'; _host = {}; _lock = threading.Lock()
 class Need(Exception): pass
+class Down(Exception):
+    """The publisher's site itself is out of order: nothing is wrong with the paper, it has to be tried again later."""
 def wait(u, gap=.8):
     """One request at a time per site, with a pause between."""
     h = urllib.parse.urlsplit(u).netloc
@@ -119,8 +121,8 @@ def repos(t, out, note):
     for n, r in (('Dryad', r'(?:datadryad\.org/\S+|10\.5061/dryad\.\w+)'), ('Mendeley Data', r'data\.mendeley\.com/datasets/\w+|10\.17632/\w+'), ('ScienceDB', r'scidb\.cn/\S+|10\.57760/sciencedb\.\w+'), ('Code Ocean', r'codeocean\.com/capsule/\d+'), ('百度网盘', r'pan\.baidu\.com/s/[\w-]+'), ('Hugging Face', r'huggingface\.co/\S+')):
         for u in one(r): note.append((n, 'https://doi.org/' + u if u.startswith('10.') else 'https://' + re.sub(r'^https?://', '', u).rstrip('.,);'), '要登录或人工下载'))
 
-def fetch(d, out, tick=lambda s, f=0: None, file_max=300e6, paper_max=1e9, stop=lambda: False, data_sites=True, own=(), text='', web=None):
-    """Returns dict(meta, files=[{path, name, size, kind}], notes=[(what, url, why)], pay=bool). own: names of files the user already has; text: what the paper itself says about its data; web: the separate browser window, or None"""
+def fetch(d, out, tick=lambda s, f=0: None, file_max=300e6, paper_max=1e9, stop=lambda: False, data_sites=True, own=(), text='', web=None, patient=True):
+    """Returns dict(meta, files=[{path, name, size, kind}], notes=[(what, url, why)], pay=bool). own: names of files the user already has; text: what the paper itself says about its data; web: the separate browser window, or None; patient: raise Down when the publisher's site is out of order, so that the paper can wait"""
     d = refs.doi(d) or d; tick('查论文信息'); m = meta(d); files, note, J, seen = [], [], [], set(); pay = False; avail = text; mine = {n.replace('\\', '/').split('/')[-1].lower() for n in own}; got_pdf = any(n.endswith('.pdf') for n in mine); land = f'https://doi.org/{d}'
     def want(name, size, url, kind): url not in seen and (seen.add(url), J.append((name, size or 0, url, kind)))
     # 1. PubMed Central keeps open articles with their supplements
@@ -156,7 +158,9 @@ def fetch(d, out, tick=lambda s, f=0: None, file_max=300e6, paper_max=1e9, stop=
             if re.search(r'suppl|/s1\b|mmc\d|_si_|supp_?info', v, re.I) and (e in DATA or e == 'pdf' or v.endswith('/s1')) and 'springer' not in v: want(urllib.parse.unquote(v.rstrip('/').split('/')[-1]) if '.' in v.split('/')[-1] else '补充材料.zip', 0, v, 'si' if e == 'pdf' else 'data')
     try:
         land, p = page(f'https://www.nature.com/articles/{d[8:]}' if re.match(r'10\.1038/[sn]', d) else f'https://doi.org/{d}'); look(land, p)
-    except urllib.error.HTTPError as e: note.append(('出版社页面', land, '网站不让程序打开，要用浏览器' if e.code in (401, 403, 418, 429) else f'打不开（{e.code}）'))
+    except urllib.error.HTTPError as e:
+        if e.code in (500, 502, 503, 504) and patient: raise Down(f'{e.code}')
+        note.append(('出版社页面', land, '网站不让程序打开，要用浏览器' if e.code in (401, 403, 418, 429) else f'打不开（{e.code}）'))
     except Exception as e: note.append(('出版社页面', land, f'打不开：{str(e)[:80]}'))
     # 2b. the user's own subscription, in the separate Edge window
     via = set(); asked = False

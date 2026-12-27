@@ -49,7 +49,7 @@
 
 ## 窗口版
 
-1. **[下载 RawCheck-1.0.0.exe](https://github.com/PaperChecker805/RawCheck/releases/download/v1.0.0/RawCheck-1.0.0.exe)**，双击打开，不用安装。
+1. **[下载 RawCheck-1.1.0.exe](https://github.com/PaperChecker805/RawCheck/releases/download/v1.1.0/RawCheck-1.1.0.exe)**，双击打开，不用安装。
 2. 在“设置”里**选谁来查**：电脑上的 Claude Code 或 Codex，或者填任何一家的 API key。
 3. **加论文**：贴上 DOI、网址或标题，RawCheck 会自动去找正文、补充材料和源数据。也可以把自己的文件拖进来。
 4. **逐条核对**，再导出成网页、PDF 或 Excel。想发帖，点“更多”里的“做发帖图”，确认过的疑点会做成一组图，配好文案。
@@ -102,6 +102,25 @@ rawcheck export 1
 
 粘贴参考文献，或者拖进 Zotero、EndNote、Web of Science、PubMed、知网导出的文件。RawCheck 会自己去找公开的论文和数据，默认每篇都让 AI 查，最后给整份清单出一份总报告。论文很多时可以选“批量查”，先初筛，只把有异常的交给 AI。
 
+命令行版也可以：
+
+```powershell
+rawcheck batch 清单.txt --wait
+```
+
+清单里每行一个 DOI 就行，文献软件导出的文件也认。
+
+在另一台电脑上查完，用 `rawcheck pack 结果.zip` 打包，拿回来用 `rawcheck merge 结果.zip` 并进自己的 RawCheck。已有的结论不会被覆盖。想让 AI 在 Linux 服务器上跑，把 [`docs/server.txt`](docs/server.txt) 给它看。
+
+## 用显卡加速
+
+有英伟达显卡的话，比对随机数可以交给显卡，查长清单时省时间。17 篇论文一起比，处理器用了约 6 分半，RTX 5070 用了约 4 分钟，结果完全一样。
+
+1. 打开“设置 → 批量和下载”，点**装上显卡组件**。RawCheck 会自己找显卡、下载、试运行，不用另外装 CUDA。命令行版用 `rawcheck gpu install`。
+2. 装好就会用上。没有合适的显卡，或者中途出错，会自动改用处理器。
+
+要 GTX 16、RTX 20 系列或更新的显卡，显存 4 GB 以上，驱动 580 或更新，64 位 Windows。组件是 [CuPy](https://cupy.dev) 和英伟达的计算库，从 PyPI 下载约 713 MB，装好占 1.1 GB，在同一个地方可以删掉。
+
 ## 反映问题
 
 RawCheck 会查出论文挂了哪些基金、作者在哪些单位，用你确认过的结论起草信件。里面带了 821 条基金、高校、研究所、期刊和出版社的联系方式。信由你看过，再自己发出去。这些联系方式也能[在官网上直接查](https://paperchecker805.github.io/RawCheck/zh/channels/)。
@@ -123,7 +142,7 @@ python -m rawcheck
 
 | 文件夹 | 里面是什么 |
 |---|---|
-| `rawcheck/` | 程序：`papers/` 找论文和文件，`ai/` 让 AI 查，`engine/` 查数字，`reports/` 写信和报告，`web/` 页面 |
+| `rawcheck/` | 程序：`papers/` 找论文和文件，`ai/` 让 AI 查，`engine/` 查数字（用显卡的部分是 `card.py`），`reports/` 写信和报告，`web/` 页面 |
 | `skills/` | 给 AI 用的 skill |
 | `demo/` | 编的演示论文和数据 |
 | `website/` | 官网的源文件，生成到 `docs/` |

@@ -2,7 +2,7 @@
 import contextlib, base64, json, multiprocessing as mp, os, re, shutil, subprocess, sys, threading, time, traceback, urllib.error, urllib.request, uuid
 import lang
 from rawcheck import ROOT, store
-from rawcheck.ai import prompts
+from rawcheck.ai import gpu, match, prompts
 from rawcheck.papers import refs, fetch, kinds, journals
 from rawcheck.reports import book
 from rawcheck.papers import edge
@@ -13,7 +13,10 @@ def tools(pid):
     """Paper 0 is the directory helper. It never sees a paper, and an investigator never touches the directory."""
     if pid == 0: return book.TOOLS
     from rawcheck.ai import bench_tools; return bench_tools.TOOLS + [WITHDRAW]
-def system(pid): return (prompts.SYSTEM if pid else prompts.BOOK) + (prompts.EN if lang.EN[0] else '')
+def system(pid):
+    s = prompts.SYSTEM if pid else prompts.BOOK
+    if lang.EN[0]: s = s.replace('用中文工作和回答。', '用英文工作和回答。').replace('用中文，说人话，简短。', '用英文，说人话，简短。') + prompts.EN          # one language, not two orders that contradict each other
+    return s
 class Stopped(Exception): pass
 
 # ---------------------------------------------------------------- the paper's data lives in a child process, so that heavy work never freezes the page
@@ -28,7 +31,7 @@ def child(pipe, paths, start, auto, env):
         while True:
             q = pipe.recv()
             if q is None: break
-            try: pipe.send(('ok', b.base(*q[1:]) if q[0] == 'base' else b.call(*q)))
+            try: pipe.send(('ok', getattr(b, q[0])(*q[1:]) if q[0] in ('base', 'need') else b.call(*q)))
             except Exception: pipe.send(('error', traceback.format_exc()[-900:]))
     except (EOFError, BrokenPipeError): return
     except Exception:
@@ -60,16 +63,45 @@ def checks():
     """The checks that are switched on. One that came with a later version is on until the settings are saved again."""
     L = store.get('checks', CHECKS); new = [c for c in CHECKS if c not in store.get('checks_known', CHECKS[:7])] if L else []; return [c for c in CHECKS if c in L or c in new] or ['none']
 class Late(Exception): pass
-def base(pid, b, *how):
-    """The basic checks, within the time that is allowed for one paper. A paper with a mountain of numbers must not hold up a whole list; the user can give it more time."""
-    m = json.loads(store.paper(pid)['meta'] or '{}'); n = int(m.get('minutes', store.get('minutes', 60)) or 0); late = []; t = threading.Timer(n * 60, lambda: (late.append(1), b.close())); t.daemon = True; n and t.start()
-    try: return b.ask('base', *how)
+CARDS = 'Graphics card'                                                 # the folder in the data folder for the library of the graphics card
+def limit(pid): return int(json.loads(store.paper(pid)['meta'] or '{}').get('minutes', store.get('minutes', 30)) or 0)          # minutes one paper may take, 0: as long as it needs
+def late(pid, n, why, i=None):
+    """Too much for the time or the memory that one paper may have. The user can allow it more."""
+    p = store.paper(pid); m = json.loads(p['meta'] or '{}'); i = i or {}; F = store.one('select count(*) n, sum(size) s from files where paper=?', pid); m['stuck'] = dict(minutes=n, step=p['step'], at=round(p['progress'] or 0, 2), cols=i.get('cols', 0), sheets=i.get('sheets', 0), files=F['n'], size=F['s'] or 0)
+    with Q.lock: r = Q.run.get(pid); r and setattr(r, 'bench', None)
+    store.put(pid, meta=json.dumps(m, ensure_ascii=False)); raise Late(why)
+def env_(): e = dict(WB_ENGINE=os.path.join(ROOT, 'engine'), WB_TABLES=os.path.join(BASE['data'], D('随机数表')), WB_TMP=os.path.join(BASE['data'], D('临时')), WB_EXTRA='1' if 'extra' in checks() else '0', WB_CHECKS=','.join(checks())); [os.makedirs(e[k], exist_ok=True) for k in ('WB_TABLES', 'WB_TMP')]; return e
+def base(pid, b, only=None, fresh=False):
+    """The basic checks, within the time that is allowed for one paper. The random numbers are searched for in several papers at once (match.py); a paper with a mountain of numbers must not hold up the others."""
+    n = limit(pid); S, G = b.ask('need', only, fresh); t = MATCH.seconds(len(S)) / 60
+    if n and t > n: b.close(); late(pid, n, f'数据太多，超时了：光比对随机数估计就要 {round(t)} 分钟，上限是 {n} 分钟，所以没有开始比', b.info)
+    r = Q.run.get(pid); r and setattr(r, 'match', True); Q.wake.set()                    # waiting for the search does not keep the next paper from being read
+    try: H = MATCH.find(pid, S, G, lambda: pid in Q.stop or Q.bye)
+    finally: r and setattr(r, 'match', False)
+    if H is None: raise Stopped()
+    store.put(pid, step='查复制、倍数和手打痕迹', progress=.9); over = []; t = threading.Timer(n * 60, lambda: (over.append(1), b.close())); t.daemon = True; n and t.start()
+    try: return b.ask('base', only, fresh, H)
     except Exception:
-        if not late or pid in Q.stop: raise
-        p = store.paper(pid); i = b.info; F = store.one('select count(*) n, sum(size) s from files where paper=?', pid); m['stuck'] = dict(minutes=n, step=p['step'], at=round(p['progress'] or 0, 2), cols=i['cols'], sheets=i['sheets'], files=F['n'], size=F['s'] or 0)
-        with Q.lock: r = Q.run.get(pid); r and setattr(r, 'bench', None)
-        store.put(pid, meta=json.dumps(m, ensure_ascii=False)); raise Late(f'数据太多，超时了：{n} 分钟没有查完')
+        if not over or pid in Q.stop: raise
+        late(pid, n, f'数据太多，超时了：{n} 分钟没有查完', b.info)
     finally: t.cancel()
+def card_state():
+    """For the settings and the command line. name: the card if it is in use, why: what went wrong. here, cannot: the card of this computer, and why it cannot be used (see gpu.probe). job: the download."""
+    if CARD[0] is None: CARD[0] = gpu.probe()
+    d = os.path.join(BASE['data'], CARDS); return dict(there=os.path.isdir(d), part=os.path.isdir(d + '.part'), on=store.get('gpu', True), name=MATCH.name, why=MATCH.why if MATCH.why not in ('', 'none') else '', running=bool(MATCH.proc and MATCH.proc.is_alive()), here=CARD[0][0], cannot=CARD[0][1], size=gpu.SIZE, job=dict(gpu.S))
+CARD = [None]                                                           # what gpu.probe said
+def card_install():
+    d = os.path.join(BASE['data'], CARDS)
+    def ready():
+        while not MATCH.renew() and os.path.isdir(d): time.sleep(2)                          # an old library is in use until the batch is done
+    gpu.install(d, os.path.join(ROOT, 'engine'), ready)
+def card_remove():
+    """False: it is in use right now"""
+    d = os.path.join(BASE['data'], CARDS)
+    if os.path.isdir(d) and not MATCH.renew(): return False
+    gpu.remove(d); gpu.remove(d + '.part'); return True
+def reading(pid): return any(p != pid and not (r.ai or r.hold or r.match) for p, r in list(Q.run.items())) or not store.get('paused', False) and len(Q.run) < 40 and bool(store.one("select 1 from papers where status='wait'"))
+MATCH = match.Match(env_, lambda: os.path.join(BASE['data'], CARDS) if store.get('gpu', True) else '', lambda pid, t, f: store.put(pid, step=t, progress=f), lambda: reading(0), lambda: store.get('match_rate', .03), lambda x: store.set_('match_rate', round(.5 * x + .5 * store.get('match_rate', x), 5)))
 def big(pid, urls, was):
     """Files that were left out because of their size, and that the user wants all the same."""
     p = store.paper(pid); g = json.loads(p['got'] or '{}'); L = [x for x in g.get('notes') or [] if x[1] in urls]; last = [0.]; got = 0
@@ -96,20 +128,33 @@ class Bench:
         if miss: raise RuntimeError(f'文件不见了：{miss[0]}' + (f' 等 {len(miss)} 个' if len(miss) > 1 else ''))
         late = json.loads(p['meta'] or '{}').get('late') or []; F.sort(key=lambda f: late.index(f[1]) if f[1] in late else -1)          # files that came later stay last, so that S3 is the same table as before
         n = max([int(r['id'][1:]) for r in store.rows('select id from evidence where paper=?', pid)] or [0]); auto = json.loads(p['auto']) if p['auto'] else None
-        env = dict(WB_LATE=json.dumps(late), WB_ENGINE=os.path.join(ROOT, 'engine'), WB_TABLES=os.path.join(BASE['data'], D('随机数表')), WB_TMP=os.path.join(BASE['data'], D('临时')), WB_EXTRA='1' if 'extra' in checks() else '0', WB_CHECKS=','.join(checks())); [os.makedirs(env[k], exist_ok=True) for k in ('WB_TABLES', 'WB_TMP')]
-        self.pipe = a; self.proc = mp.get_context('spawn').Process(target=child, args=(b, F, n, auto, env), daemon=True); self.proc.start(); b.close(); self.info = self.wait()
+        env = env_(); self.tmp = os.path.join(env['WB_TMP'], f'wb_p{pid}_{uuid.uuid4().hex[:6]}'); os.makedirs(self.tmp); env.update(WB_LATE=json.dumps(late), WB_TMP=self.tmp); self.info = None; self.born = time.time()
+        self.pipe = a; self.proc = mp.get_context('spawn').Process(target=child, args=(b, F, n, auto, env), daemon=True); self.proc.start(); b.close(); q = Q.run.get(pid); q and setattr(q, 'bench', self)          # known from the start, so that it can be stopped while it reads
+        try: self.info = self.wait()
+        except BaseException: self.close(); raise
     def wait(self):
         while True:
-            try: r = self.pipe.recv()
+            try:
+                while not self.pipe.poll(3): self.watch()
+                r = self.pipe.recv()
+                if self.info is None and r[0] == 'tick': self.watch()
             except (EOFError, OSError): raise Stopped() if self.pid in Q.stop else RuntimeError('读数据的进程意外退出，可能是内存不够')
             if r[0] == 'tick': store.put(self.pid, step=r[2], progress=r[1])
             elif r[0] == 'ok': return r[1]
             else: raise RuntimeError(r[1].strip().splitlines()[-1][:300])
+    def watch(self):
+        """While it reads: a paper that comes with a whole data set can take all the memory there is."""
+        if self.info is not None or self.pid not in Q.run or time.time() - getattr(self, 'seen', 0) < 2: return
+        self.seen = time.time(); n = limit(self.pid); g = memory(self.proc.pid) / 1e9
+        if n and (g > 5 or g > 1.5 and not spare(1.5)): self.close(); late(self.pid, n, f'数据太多，超时了：文件还没读完就占了 {g:.0f} GB 内存，先停下了')
+        if n and self.seen - self.born > n * 60: self.close(); late(self.pid, n, f'数据太多，超时了：{n} 分钟还没有读完文件')
     def ask(self, *q):
         with self.lock: self.pipe.send(q); return self.wait()
     def close(self):
         try: self.proc.terminate()
         except Exception: pass
+        def tidy(d=self.tmp, p=self.proc): p.join(5); shutil.rmtree(d, ignore_errors=True)
+        threading.Thread(target=tidy, daemon=True).start()
 
 def slim(E): return [{k: v for k, v in e.items() if k not in ('plots', 'scripts', 'marks')} for e in E]
 def keep(pid, E):
@@ -347,19 +392,25 @@ def complete(system, text, pid=0, schema=None):
     finally: shutil.rmtree(w, ignore_errors=True)
 
 # ---------------------------------------------------------------- the queue
+def memory(pid):
+    """Bytes that a process has taken."""
+    if sys.platform != 'win32': return 0
+    import ctypes; k = ctypes.windll.kernel32; k.OpenProcess.restype = ctypes.c_void_p; h = k.OpenProcess(0x1000 | 0x10, False, pid); b = (ctypes.c_size_t * 10)(); ctypes.cast(b, ctypes.POINTER(ctypes.c_uint32))[0] = ctypes.sizeof(b)
+    if not h: return 0
+    ok = k.K32GetProcessMemoryInfo(ctypes.c_void_p(h), b, ctypes.sizeof(b)); k.CloseHandle(ctypes.c_void_p(h)); return b[9] if ok else 0
 def spare(gb=4):
     """Is there memory for one more paper?"""
     if sys.platform != 'win32': return False
     import ctypes; b = (ctypes.c_ulonglong * 8)(); b[0] = 64; return bool(ctypes.windll.kernel32.GlobalMemoryStatusEx(b)) and b[2] > gb * 1e9
 BUSY = ('read', 'check', 'work', 'ask'); DONE = ('yours', 'bad', 'fine', 'clean', 'basic', 'nofile', 'fail', 'stop', 'empty')
-class Run: proc = None; bench = None; ai = False; hold = False; outside = False                                          # ai: the paper is with the AI, not on the processor
+class Run: proc = None; bench = None; ai = False; hold = False; match = False; outside = False                                          # ai: the paper is with the AI, not on the processor
 AHEAD = 60
 def ahead():
     """Downloads of a long list wait when many papers are already waiting to be compared: they would only fill the disk."""
     return store.one("select count(*) n from papers where status='wait' and batch>0")['n'] >= AHEAD
 class Queue:
     bye = False
-    def __init__(self): self.stop = set(); self.run = {}; self.asks = []; self.wake = threading.Event(); self.idle = {}; self.lock = threading.RLock(); self.seek = set(); self.told = 0
+    def __init__(self): self.stop = set(); self.run = {}; self.asks = []; self.wake = threading.Event(); self.idle = {}; self.lock = threading.RLock(); self.seek = set(); self.told = 0; self.rest = 0.; self.sick = 0          # rest: no downloads before this time, a publisher's site is out of order
     def bench(self, pid):
         """The paper's data process: the one already open, or a new one. At most one idle process is kept for follow-up questions."""
         r = self.run.setdefault(pid, Run())
@@ -401,7 +452,7 @@ class Queue:
         else: store.put(pid, status='stop', step='')
     def close(self):
         """The program ends: nothing it started may go on. What was being checked starts again next time."""
-        self.bye = True                                                                # so that the papers are not marked as stopped or failed
+        MATCH.end(); self.bye = True                                                                # so that the papers are not marked as stopped or failed
         for pid, r in list(self.run.items()):
             if r.proc and r.proc.poll() is None: subprocess.run(['taskkill', '/T', '/F', '/PID', str(r.proc.pid)], capture_output=True, creationflags=NOWIN)
             if r.bench: r.bench.close()
@@ -409,12 +460,14 @@ class Queue:
     def hunt(self):
         while True:
             with self.lock:
-                p = None if store.get('paused', False) else store.one("select * from papers where status='seek'" + (" and batch=0" if ahead() else '') + ' order by sort, id limit 1')
+                p = None if store.get('paused', False) or time.time() < self.rest else store.one("select * from papers where status='seek'" + (" and batch=0" if ahead() else '') + ' order by sort, id limit 1')
                 if p: self.seek.add(p['id']); store.put(p['id'], status='find', step='找这篇论文', progress=0)
             if not p: time.sleep(1.2); continue
             i = p['id']
             try: self.get(p)
             except InterruptedError: store.put(i, status='stop', step=''); store.event(i, 'note', '已停下。')
+            except fetch.Down:
+                m = json.loads((store.paper(i) or {}).get('meta') or '{}'); m['down'] = m.get('down', 0) + 1; self.sick += 1; n = min(30, 2 * 2 ** min(self.sick // 3, 4)); self.rest = time.time() + n * 60; store.put(i, status='seek', step=f'出版社的网站暂时打不开，{n} 分钟后再试', meta=json.dumps(m, ensure_ascii=False))
             except Exception as e: store.put(i, status='nofile', step='', note='网站太忙，没查成。过一会儿点“再找一次”' if getattr(e, 'code', 0) in (429, 503) else f'没下载成：{str(e)[:200]}'); store.event(i, 'error', f'没下载成：{str(e)[:300]}')
             finally: self.seek.discard(i); self.stop.discard(i); self.wake.set()
     def get(self, p):
@@ -430,12 +483,14 @@ class Queue:
         last = [0.]
         def tick(s, f=0):
             if time.time() - last[0] > .5: last[0] = time.time(); store.put(i, step=s, progress=f)
-        cap = store.get('limit', 300); r = fetch.fetch(p['doi'], os.path.join(BASE['data'], D('材料'), D(f'批次{p["batch"]}' if p['batch'] else '单篇'), re.sub(r'[^\w.-]', '_', p['doi'])), tick, cap * 1e6, max(cap * 3, 1000) * 1e6, lambda: i in self.stop, store.get('repos', True), [f['name'] for f in store.rows('select name from files where paper=?', i)], data_words(i), edge.E if store.get('browser', False) and m.get('web') else None); M = r['meta']; old = store.rows('select name, path from files where paper=?', i); new = 0; came = []; seen = bool(p['auto'])
+        cap = store.get('limit', 300); r = fetch.fetch(p['doi'], os.path.join(BASE['data'], D('材料'), D(f'批次{p["batch"]}' if p['batch'] else '单篇'), re.sub(r'[^\w.-]', '_', p['doi'])), tick, cap * 1e6, max(cap * 3, 1000) * 1e6, lambda: i in self.stop, store.get('repos', True), [f['name'] for f in store.rows('select name from files where paper=?', i)], data_words(i), edge.E if store.get('browser', False) and m.get('web') else None, m.get('down', 0) < 4)
+        if m.get('down', 0) < 4 and any(re.search(r'（50[0234]）', x[2]) for x in r['notes']): raise fetch.Down('files')
+        self.sick = 0; M = {**r['meta'], 'down': 0}; old = store.rows('select name, path from files where paper=?', i); new = 0; came = []; seen = bool(p['auto'])
         for f in r['files']:
             if any(f['name'] == o['name'] or os.path.exists(o['path']) and same_file(o['path'], f['path']) for o in old): continue
             store.run('insert into files(paper, path, name, size, kind) values(?,?,?,?,?)', i, f['path'], f['name'], f['size'], f['kind']); new += 1; came.append(f['name'])
-        kinds.update(i); new and old and renew(i, came)
-        store.put(i, title=M.get('title') or p['title'], journal=journals.full(p['journal'] or M.get('journal')), date=p['date'] or M.get('date') or '', year=p['year'] or M.get('year') or '', meta=json.dumps({**m, **M}, ensure_ascii=False), got=json.dumps({k: r[k] for k in ('have', 'notes', 'pay', 'land', 'avail', 'ask')}, ensure_ascii=False), step='', progress=0)
+        kinds.update(i); away = m.get('packed'); new and (old or away) and renew(i, () if away else came); q = json.loads(store.paper(i)['meta'] or '{}'); new and q.pop('packed', None)          # packed: checked on another computer and brought in without its files. renew() writes to meta, so it is read again
+        store.put(i, title=M.get('title') or p['title'], journal=journals.full(p['journal'] or M.get('journal')), date=p['date'] or M.get('date') or '', year=p['year'] or M.get('year') or '', meta=json.dumps({**q, **M}, ensure_ascii=False), got=json.dumps({k: r[k] for k in ('have', 'notes', 'pay', 'land', 'avail', 'ask')}, ensure_ascii=False), step='', progress=0)
         h = r['have']; T = [*([] if old else [f'正文 {h["pdf"]} 个' if h['pdf'] else '没拿到正文']), f'补充材料 {h["si"]} 个', f'数据文件 {h["data"]} 个']; store.event(i, 'note', '自动下载：' + '，'.join(T) + '。' + ('作者写的是“数据可向作者索取”。' if r['ask'] else '') + (f'有 {len(r["notes"])} 项没拿到。' if r['notes'] else ''), notes=r['notes'][:40])
         if M.get('retracted'): store.event(i, 'note', '注意：数据库显示这篇论文已经撤稿。')
         if old and not new:
@@ -448,7 +503,7 @@ class Queue:
         while True:
             job = None
             with self.lock:
-                n = max(1, int(store.get('parallel', 4))); m = max(1, int(store.get('parallel_ai', 6))); V = list(self.run.values()); busy = sum(not r.ai and not r.hold for r in V); room = busy < n and sum(r.hold for r in V) < max(2, m) and (len(V) < n or spare())      # comparing numbers keeps the processor busy, waiting for the AI does not; every paper in work takes memory
+                n = max(1, int(store.get('parallel', 4))); m = max(1, int(store.get('parallel_ai', 6))); V = list(self.run.values()); busy = sum(not r.ai and not r.hold and not r.match for r in V); room = busy < n and sum(r.hold for r in V) < max(2, m) and sum(r.match for r in V) < match.MANY + 4 and (len(V) < n or spare())      # comparing numbers keeps the processor busy, waiting for the AI does not; every paper in work takes memory
                 for k, (pid, q) in enumerate(self.asks):
                     if pid not in self.run: job = self.asks.pop(k); break
                 if not job and room and not store.get('paused', False): p = store.one("select id from papers where status='wait' order by sort, id limit 1"); job = (p['id'], None) if p and p['id'] not in self.run else None
@@ -517,7 +572,7 @@ class Queue:
             elif not p['auto'] or fresh: store.event(pid, 'note', f'读到 {i["sheets"]} 张表、{i["cols"]} 列数字、{i["pdf"]} 个 PDF。' + (f'有 {len(i["bad"])} 个文件没读成。' if i['bad'] else ''), bad=i['bad'][:40]); store.put(pid, status='check', step='基础检查', progress=0); A = base(pid, b, None, True); keep(pid, A); store.put(pid, did=kinds.did(pid)); store.put(pid, auto=json.dumps(slim(A), ensure_ascii=False, default=float), meta=json.dumps({k: v for k, v in json.loads(store.paper(pid)['meta'] or '{}').items() if k != 'fresh'}, ensure_ascii=False)); store.event(pid, 'note', f'基础检查跑完，有 {len(A)} 条结果，其中 {sum(e.get("strength") == "强" for e in A)} 条数字上很不寻常。', auto=[e['id'] for e in A])
             p = store.paper(pid); n = len(json.loads(p['auto'])); eng = by(pid).get('engine') or store.get('engine', '')
             if p['mode'] == 'base' and not p['batch'] and not (p['session'] or p['history']): store.put(pid, status='basic', step='', progress=0, seen=0); store.event(pid, 'note', '这篇是从命令行加的，程序自己没有让 AI 查。'); return
-            if not eng: store.put(pid, status='basic', step='', progress=0, seen=0); store.event(pid, 'note', '还没有选 AI，只做了基础检查。到“设置”里选一个，再点“让 AI 查”。'); return
+            if not eng and not (p['mode'] == 'base' and p['batch']): store.put(pid, status='basic', step='', progress=0, seen=0); store.event(pid, 'note', '还没有选 AI，只做了基础检查。到“设置”里选一个，再点“让 AI 查”。'); return
             again = p['engine'] == eng and (p['session'] or p['history']); have = store.one("select count(*) n from findings where paper=? and withdrawn=''", pid)['n']; text = prompts.RESUME.format(n=have) if again else prompts.START.format(title=p['title'], doi=f'（{p["doi"]}）' if p['doi'] else '', n=n, extra=('\n用户的补充要求：' + p['link']) if p['link'] else ''); again or store.put(pid, session='', history=''); text += '' if again else (prompts.LOOK if json.loads(p['meta'] or '{}').get('look') else '') + ''.join(prompts.LACK[k] for k in (p['lack'] or '').split() if k in prompts.LACK); text += '' if again or not have else '\n这篇以前查过，后来又加了文件。已经记下的结论有：' + '；'.join(f['title'] for f in store.rows("select title from findings where paper=? and withdrawn=''", pid)) + '。不要重复记；新材料能改变这些结论的话，用 withdraw_finding 撤回，再重新记。'; text += '' if again or not (fresh and same) else prompts.FRESH.format(files='、'.join(f'{k}（{v}）' for k, v in now.items() if v in fresh) or '、'.join(fresh))
             if p['mode'] == 'base' and not again and not have and not any(e.get('strength') in ('强', '中') for e in json.loads(p['auto'])): store.put(pid, status='clean', step='', progress=0, seen=1); store.event(pid, 'note', '初筛没有发现明显的数字异常。按这一批的设置，没有让 AI 查。'); return
             if p['mode'] == 'base' and not again: store.put(pid, status='basic', step='', progress=0, seen=0); store.event(pid, 'note', '按这一批的设置，只做基础检查，没有让 AI 查。'); return

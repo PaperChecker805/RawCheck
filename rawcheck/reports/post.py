@@ -6,12 +6,15 @@ import lang
 from rawcheck import ROOT, store
 from rawcheck.ai import runner
 from rawcheck.folders import D
-from rawcheck.reports import report, summary
+from rawcheck.reports import report, summary, translate
 MOST = 12; CN = '零一两三四五六七八九十'
 ASKS = re.compile(r'(raw|original|all|other)?\s*data[^.]{0,160}(up)?on (reasonable )?request|(up)?on (reasonable )?request[^.]{0,80}data', re.I)
 Z = lambda zh, en: en if lang.EN[0] else zh
 
 def confirmed(i): return store.rows("select * from findings where paper=? and withdrawn='' and mine='yes' order by instr('一二三', substr(level, 1, 1)), id", i)
+def clip(s, k):
+    """Not longer than about k Chinese or 2k English characters, and never cut inside a word"""
+    k = k * 2 if lang.EN[0] else k; return s if len(s) <= k else re.sub(r'[\s,，;；、]*[A-Za-z0-9.]*$', '', s[:k]) + '…'
 def brief(s, k=64):
     """The first sentences, as many as fit"""
     s = re.sub(r'\s+', ' ', s or '').strip(); out = ''
@@ -63,12 +66,15 @@ def words(x, L, n):
     return head, '\n'.join(B), pin
 def make(i, pages=None, authors=True):
     """Returns dict(path, files, text, note, views)"""
-    L = check(i, pages); x = facts(i); n = len({p['finding'] for p in L}); of = len(L) + 1; T = lambda v: lang.T(v); order = list(dict.fromkeys(p['finding'] for p in L)); M = dict(zip(summary.LV, summary.MEAN)); lv = lambda l: Z(l, 'Level ' + str(summary.LV.index(l) + 1)); J = []
+    L = check(i, pages); S = []; N = translate.own(store.paper(i), [p['ev']['text'] for p in L if p['ev']])
+    go = lambda f: [dict(p, title=f(p['title'], 'said'), say=f(p['say'], 'said'), body={k: f(v, 'quote' if k == 'paper_says' else 'said') for k, v in p['body'].items()}, ev=p['ev'] and dict(p['ev'], text=f(p['ev'].get('text') or '', 'made'), plots=[dict(q, name=f(q.get('name') or '', 'made')) for q in p['ev'].get('plots') or []]), fig=lang.figure(p['fig'], t=lambda s: f(s, 'made'))) for p in L]
+    go(lambda s, k: S.append((s, k)) or s); H = translate.into(S, lang.EN[0], i, N); L = go(lambda s, k: H.get(s, s))          # findings written while the window was in the other language
+    x = facts(i); n = len({p['finding'] for p in L}); of = len(L) + 1; T = lambda v: lang.T(v); order = list(dict.fromkeys(p['finding'] for p in L)); M = dict(zip(summary.LV, summary.MEAN)); lv = lambda l: Z(l, 'Level ' + str(summary.LV.index(l) + 1)); J = []
     base = dict(en=bool(lang.EN[0]), of=of, journal=x['journal'], units=' · '.join(x['units'] if len(x['units']) < 3 else x['units'][:3]), year=Z(f'{x["year"]} 年' if x['year'] else '', x['year']), title=x['title']); doi = f'DOI {x["doi"]}' if x['doi'] else ''; just = Z('只说明数据异常，不认定原因，请作者公开原始记录。', 'Data anomalies only, no claim about the cause. Original records requested.')
     for k, p in enumerate(L, 1):
         tag = p['tag'] or (Z(f'一篇论文，{CN[n] if n < 11 else n}处异常', f'1 paper, {n} anomalies') if k == 1 and n > 1 else Z(f'第 {order.index(p["finding"]) + 1} 处，{p["level"]}', f'No. {order.index(p["finding"]) + 1}, level {summary.LV.index(p["level"]) + 1}') if n > 1 else Z('数据异常', 'Data anomaly'))
-        J.append(dict(base, n=k, tag=tag, head=p['title'], say=p['say'], ev=p['ev'] and {a: b for a, b in p['ev'].items() if a != 'scripts'}, fig=p['fig'] and dict(p['fig'], panels=[p['fig']['panels'][x - 1] for x in p['panels'] if 0 < x <= len(p['fig']['panels'])] or p['fig']['panels'][:2]), foot=[t for t in (doi, Z('位置：', 'Where: ') + p['body']['where'][:120], f'{lv(p["level"])}{Z("：", ": ")}{T(M[p["level"]])}', Z(f'根据论文{"公开的源数据" if x["data"] else "里的图和表"}重画。', 'Redrawn from the published data. ' if x['data'] else 'Redrawn from the figures and tables. ') + just) if t]))
-    W = {f['finding']: f['body']['where'] for f in L}; S = [Z(f'打开论文网页（{doi}），下载{"源数据和补充材料" if x["data"] else "正文和补充材料"}', f'Open the page of the paper ({doi}) and download the {"source data and the supplement" if x["data"] else "article and the supplement"}') if doi else Z('打开论文和补充材料', 'Open the paper and its supplement')] + [Z(f'第 {k} 处：', f'No. {k}: ') + W[f][:170] for k, f in enumerate(order, 1)] + [Z('算出来不一样，请告诉我，我公开更正', 'If you get something else, tell me and I will correct it in public')]
+        J.append(dict(base, n=k, tag=tag, head=p['title'], say=p['say'], ev=p['ev'] and {a: b for a, b in p['ev'].items() if a != 'scripts'}, fig=p['fig'] and dict(p['fig'], panels=[p['fig']['panels'][x - 1] for x in p['panels'] if 0 < x <= len(p['fig']['panels'])] or p['fig']['panels'][:2]), foot=[t for t in (doi, Z('位置：', 'Where: ') + clip(p['body']['where'], 120), f'{lv(p["level"])}{Z("：", ": ")}{T(M[p["level"]])}', Z(f'根据论文{"公开的源数据" if x["data"] else "里的图和表"}重画。', 'Redrawn from the published data. ' if x['data'] else 'Redrawn from the figures and tables. ') + just) if t]))
+    W = {f['finding']: f['body']['where'] for f in L}; S = [Z(f'打开论文网页（{doi}），下载{"源数据和补充材料" if x["data"] else "正文和补充材料"}', f'Open the page of the paper ({doi}) and download the {"source data and the supplement" if x["data"] else "article and the supplement"}') if doi else Z('打开论文和补充材料', 'Open the paper and its supplement')] + [Z(f'第 {k} 处：', f'No. {k}: ') + clip(W[f], 170) for k, f in enumerate(order, 1)] + [Z('算出来不一样，请告诉我，我公开更正', 'If you get something else, tell me and I will correct it in public')]
     who = (Z('作者（带 * 的是通讯作者）：' if x['star'] else '作者：', 'Authors (* corresponding): ' if x['star'] else 'Authors: ') + ', '.join(x['authors']) + Z('。列出作者是为了写清是哪篇论文，不代表数据是谁做的。', '. They are listed to identify the paper, not to say who made the data.')) if authors and x['authors'] else ''
     J.append(dict(base, n=of, tag=Z('怎么核对', 'How to check'), head=Z('谁都能算，\n请作者放原始数据', 'Anyone can check.\nPlease publish the raw data'), authors=who, quote=Z('论文写着，数据可以向通讯作者索取。\n那就请通讯作者，把仪器导出的原始文件放出来。', 'The paper says that data are available from the authors on request.\nPlease publish the original instrument files.') if x['asks'] else '', steps=S, foot=[t for t in (doi, just) if t]))
     d = os.path.join(runner.BASE['data'], D('输出'), D('发帖图') + f'_{i}' + time.strftime('_%Y-%m-%d_%H%M%S')); os.makedirs(d); tmp = os.path.join(runner.BASE['data'], D('临时')); os.makedirs(tmp, exist_ok=True); views = [None] * of

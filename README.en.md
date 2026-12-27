@@ -49,7 +49,7 @@ You can have both. They share the same papers and findings: what an AI finds fro
 
 ## Desktop app
 
-1. **[Download RawCheck-1.0.0.exe](https://github.com/PaperChecker805/RawCheck/releases/download/v1.0.0/RawCheck-1.0.0.exe)** and open it. There is nothing to install.
+1. **[Download RawCheck-1.1.0.exe](https://github.com/PaperChecker805/RawCheck/releases/download/v1.1.0/RawCheck-1.1.0.exe)** and open it. There is nothing to install.
 2. **Choose the investigator** in Settings: Claude Code or Codex on your computer, or an API key from any provider.
 3. **Add a paper**: paste its DOI, link or title and RawCheck finds the article, supplement and source data. Or drop in your own files.
 4. **Review the findings**, then export them as a web page, PDF or Excel sheet. For a post, “Pictures for a post” under “More” turns the findings you confirmed into a set of pictures with a text.
@@ -102,6 +102,25 @@ RawCheck also works without any AI. The basic checks still run and find random n
 
 Paste references or drop in a file from Zotero, EndNote, Web of Science, PubMed or CNKI. RawCheck finds the open-access papers and their data and by default has the AI check every one. At the end you get one report for the whole list. For long lists you can choose a quick screen first, with only the unusual papers going to the AI.
 
+The command line can do it, too:
+
+```powershell
+rawcheck batch list.txt --wait
+```
+
+One DOI per line is enough; files exported from a reference manager work as well.
+
+Papers checked on another computer can be packed with `rawcheck pack result.zip` and brought into your own RawCheck with `rawcheck merge result.zip`. Findings you already have are never overwritten. To let an AI run it on a Linux server, show it [`docs/server.txt`](docs/server.txt).
+
+## Faster with a graphics card
+
+With an NVIDIA card, the search for random numbers can run on the card, which saves time on long lists. For 17 papers searched together the processor took about 6.5 minutes and an RTX 5070 about 4 minutes, with exactly the same results.
+
+1. Open "Settings, Batches and downloads" and click **Install the component**. RawCheck finds the card, downloads what it needs and tries it out; you do not have to install CUDA. On the command line: `rawcheck gpu install`.
+2. From then on it is used by itself. Without a suitable card, or if something goes wrong, the processor takes over.
+
+It takes a GTX 16, an RTX 20 or something newer with at least 4 GB of memory, driver 580 or later, and 64-bit Windows. The component is [CuPy](https://cupy.dev) with NVIDIA's libraries: a download of about 713 MB from PyPI, 1.1 GB once installed. You can delete it in the same place.
+
 ## Report a problem
 
 RawCheck looks up who funded the paper and where the authors work, and drafts a letter from the findings you confirmed. It comes with 821 contacts of funders, universities, institutes, journals and publishers. You read the letter and send it yourself. The contacts can also be [looked up on the website](https://paperchecker805.github.io/RawCheck/channels/).
@@ -123,7 +142,7 @@ The command line: `python -m rawcheck help`. To build, run `pip install pyinstal
 
 | Folder | What is in it |
 |---|---|
-| `rawcheck/` | The program: `papers/` finds papers and files, `ai/` runs the investigators, `engine/` checks the numbers, `reports/` writes letters and reports, `web/` holds the pages |
+| `rawcheck/` | The program: `papers/` finds papers and files, `ai/` runs the investigators, `engine/` checks the numbers (`card.py` does it on the graphics card), `reports/` writes letters and reports, `web/` holds the pages |
 | `skills/` | The skill for AI agents |
 | `demo/` | A made-up paper with its data |
 | `website/` | Sources of the website, built into `docs/` |

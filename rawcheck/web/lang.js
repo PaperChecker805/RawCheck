@@ -16,7 +16,7 @@ function enLoad(t) {
     for (const [a, b] of enForms(l.slice(0, i).replaceAll('\\n', '\n'), l.slice(i + 4).replaceAll('\\n', '\n'))) {
       if (!a.includes('{}')) { if (!enE.has(a)) enE.set(a, b); continue; }
       const L = a.split('{}'), z = L.length - 1;
-      enP.push([L.reduce((x, y) => y.length > x.length ? y : x), new RegExp('^' + L.map((q, n) => esc(q) + (n === z ? '' : n === z - 1 && !L[z] ? '([\\s\\S]*)' : '([^。；：\\n]*?[。：]?)')).join('') + '$'), b, L.join('').length]);
+      enP.push([L.reduce((x, y) => y.length > x.length ? y : x), new RegExp('^' + L.map((q, n) => esc(q) + (n === z ? '' : n === z - 1 && !L[z] ? '([\\s\\S]*)' : q.endsWith('“') && L[n + 1][0] === '”' ? '([^”]*)' : '([^。；：\\n]*?[。：]?)')).join('') + '$'), b, L.join('').length]);
     }
   }
   enP.sort((x, y) => y[3] - x[3]);
@@ -48,11 +48,16 @@ function enParts(k, deep) {
   const z = TAIL[k[k.length - 1]]; if (z && k.length > 1) { const q = enTr(k.slice(0, -1), deep + 1); if (q) return q.replace(/\.+$/, '') + z; }
   return dirty;
 }
+/* the same as names() and marks() in engine/lang.py */
+const NAMED = [[/散点(\d+) ([横纵])坐标/g, (_, n, a) => `scatter ${n} ${a === '横' ? 'x' : 'y'} values`], [/曲线(\d+)(?: 第(\d+)段（往([左右])）)?/g, (_, n, k, d) => `curve ${n}` + (k ? ` part ${k} (going ${d === '右' ? 'right' : 'left'})` : '')], [/第(\d+)页(?: 表(\d+))?/g, (_, n, t) => `page ${n}` + (t ? ` table ${t}` : '')], [/(^|[^\w\u4e00-\u9fff])正文\.pdf/g, '$1Article.pdf']];
+const MARKS = [[/ *（/g, ' ('], [/）(?=\w)/g, ') '], [/）/g, ')'], [/[，、](?=\S)/g, ', '], [/[，、]/g, ','], [/；(?=\S)/g, '; '], [/；/g, ';'], [/：(?=\S)/g, ': '], [/：/g, ':'], [/。(?=[^\s”")])/g, '. '], [/。/g, '.'], [/(^|\n) \(/g, '$1(']];
+const swap = (s, L) => L.reduce((t, [a, b]) => t.replace(a, b), s);
 /* text in English if the page is in English and the table has it; spaces around it are kept */
 function TR(s) {
   if (!EN || typeof s !== 'string' || !ZH.test(s)) return s;
-  const r = enTr(s); if (r == null) { (window.MISS ||= new Set()).add(s); return s; }
-  return s.match(/^\s*/)[0] + (ZH.test(r) ? r : r.replaceAll('、', ', ')) + s.match(/\s*$/)[0];
+  const w = swap(s, NAMED).replace(/“[^”]*”|（[^（）]*）/g, m => m.replaceAll('\n', ' ')), a = (w.match(/^[ST]\d+ (?=[\s\S]*[\u4e00-\u9fff])/) || [''])[0], k = w.slice(a.length); let r = ZH.test(k) ? enTr(k) : k.trim(); if (r == null) { (window.MISS ||= new Set()).add(s); return w; } r = a + r;
+  if (ZH.test(r)) (window.MISS ||= new Set()).add(s);
+  return s.match(/^\s*/)[0] + (ZH.test(r) ? r : swap(r, MARKS).trim()) + s.match(/\s*$/)[0];
 }
 if (EN) {
   const x = new XMLHttpRequest(); x.open('GET', '/web/en.txt', false); x.send(); enLoad(x.responseText);

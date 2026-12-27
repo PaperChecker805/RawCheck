@@ -2,10 +2,12 @@
 import base64, json, multiprocessing, os, re, secrets, shutil, socket, subprocess, sys, threading, time, traceback, urllib.parse, urllib.request, webbrowser
 from flask import Flask, Response, abort, jsonify, request, send_file
 import lang
-from rawcheck import ROOT, store, folders, news, tray
+from rawcheck import ROOT, store, folders, news
+if sys.platform == 'win32': from rawcheck import tray
+else: tray = None                                                                        # no icon next to the clock elsewhere: there RawCheck runs from the command line
 from rawcheck.ai import runner, prompts
 from rawcheck.papers import refs, edge, kinds, intake
-from rawcheck.reports import report, summary, stats, book, post as posts
+from rawcheck.reports import report, summary, stats, book, translate, post as posts
 from rawcheck.version import VERSION, HOME as SITE, key as order
 from rawcheck.folders import D
 from rawcheck.ai.runner import Q
@@ -55,12 +57,21 @@ def paper(i):
     p = store.paper(i) or abort(404); a = int(request.args.get('after', 0)); E = store.rows('select * from events where paper=? and id>=? order by id', i, a); [e.update(data=json.loads(e['data'])) for e in E]; F = store.rows('select * from findings where paper=? order by instr(\'一二三\', substr(level, 1, 1)), id', i); [f.update(body=json.loads(f['body']), evidence=json.loads(f['evidence']), fig=lang.figure(json.loads(f['fig'] or 'null')), nofig=not f['fig']) for f in F]
     if i not in DRAWN and p['status'] in ('yours', 'bad', 'fine') and any(f['nofig'] and not f['withdrawn'] for f in F): DRAWN.add(i); threading.Thread(target=runner.figures, args=(i,), daemon=True).start()          # findings from before there were figures
     for k in ('history', 'session', 'auto'): p.pop(k)
+    H, p['other'] = translate.known(translate.texts(p, [f for f in F if not f['withdrawn']])); t = lambda s: H.get(s, s)      # written while the window was in the other language
     codes = store.codes(p, ' '.join([p['summary'] or '', *(f['title'] + ' ' + ' '.join(map(str, f['body'].values())) for f in F)]))
     for k in ('meta', 'got', 'usage', 'used'): p[k] = json.loads(p[k] or '{}')
     if p['doi'] and 'people' not in p['meta'] and i not in ASKED and p['status'] not in ('seek', 'find'): ASKED.add(i); threading.Thread(target=runner.who, args=(i, p['doi']), daemon=True).start()      # papers from before authors were kept
     if p['meta'].get('people') and 'corr' not in p['meta'] and i not in LOOKED and p['status'] not in ('seek', 'find', 'nofile', 'read'): LOOKED.add(i); threading.Thread(target=runner.corr, args=(i,), daemon=True).start()
+    if H:
+        p['summary'] = t(p['summary']); [f.update(title=t(f['title']), body={k: t(v) for k, v in f['body'].items()}) for f in F]; [e.update(text=t(e['text'])) for e in E if e['kind'] in ('finding', 'summary')]
     p['meta'].pop('names', None); p['codes'] = codes; p['have'] = kinds.count(i); p['people'], p['orgs'] = report.people(p['meta']); p['meta'].pop('people', None)
     return jsonify(paper=p, events=E, findings=F, files=store.rows('select name, path, size from files where paper=? order by name', i), auto=[lang.evidence(e) for e in store.rows('select id, kind, title, text, data from evidence where paper=? order by cast(substr(id,2) as integer)', i)] if request.args.get('auto') else None, asks=[q for x, q in Q.asks if x == i])
+@app.post('/api/paper/<int:i>/translate')
+def paper_translate(i):
+    p = store.paper(i) or abort(404); store.get('engine', '') or abort(400, '还没有选 AI，请先到设置里选'); F = [dict(f, body=json.loads(f['body'])) for f in store.rows("select title, body from findings where paper=? and withdrawn=''", i)]; N = translate.own(p, [e['text'] for e in store.rows('select text from evidence where paper=?', i)])
+    try: translate.into(translate.texts(p, F), lang.EN[0], i, N)
+    except translate.Untranslated as e: abort(400, str(e))
+    return jsonify(ok=1)
 @app.get('/api/evidence/<int:i>/<e>')
 def evidence(i, e): r = store.one('select * from evidence where paper=? and id=?', i, e) or abort(404); d = json.loads(r.pop('data')); return jsonify(lang.evidence({**r, **{k: v for k, v in d.items() if k not in r}}))
 @app.get('/api/pic/<int:i>/<e>/<int:n>')
@@ -173,6 +184,7 @@ def over(k):
     done = ('yours', 'bad', 'fine', 'clean', 'basic'); rank = lambda p: (p['id'] not in L, {'一': 0, '二': 1, '三': 2}.get(L[p['id']]['level'][:1], 3) if p['id'] in L else 0, p['status'] not in done, p['id'])
     short = [dict(id=p['id'], title=p['title'], status=p['status'], level=L[p['id']]['level'] if p['id'] in L else '', what=L[p['id']]['title'] if p['id'] in L else '', read=bool(json.loads(p['meta'] or '{}').get('read'))) for p in sorted((p for p in P if 'text' in p['lack']), key=rank)]
     top = [dict(id=i, title=T[i]['title'], journal=T[i]['journal'], year=T[i]['year'], level=f['level'], what=f['title'], status=T[i]['status'], lack=T[i]['lack'], blocked=kinds.blocked(T[i]), open=sum(not x['mine'] for x in F if x['paper'] == i), n=sum(x['paper'] == i for x in F)) for i, f in sorted(L.items(), key=lambda t: (t[1]['level'][:1] != '一', t[1]['level'][:1] != '二', t[0]))]
+    H = translate.known([(x['what'], 'said') for x in top])[0]; [x.update(what=H.get(x['what'], x['what'])) for x in top]
     return jsonify(batch=b, n=summary.numbers(P), levels={l: sum(f['level'] == l for f in L.values()) for l in summary.LV}, status={s: sum(p['status'] == s for p in P) for s in {p['status'] for p in P}}, need=need, short=short, top=top, ledger=report.ledger(k), tokens=sum(p['tokens'] or 0 for p in P), cost=sum(p['cost'] or 0 for p in P))
 @app.get('/api/stats/<int:k>')
 def stat(k): return jsonify(stats.table(store.rows('select * from papers where id>0' + (' and batch=?' if k else '') + ' order by id', *([k] if k else []))))
@@ -191,7 +203,7 @@ def over_act(k, act):
     elif act == 'letters': return jsonify(n=sum(report.auto(p['id'], True) for p in store.rows(f"select id from papers where status='bad'{w}")))
     elif act == 'ai':                                                                     # only the papers that were ticked, in the order of the list
         ok = {p['id'] for p in store.rows(f"select id from papers where status in ('clean','basic'){w}")}; I = [i for i in dict.fromkeys(b.get('ids') or []) if i in ok]; I or abort(400, '没有选中论文'); store.get('engine') or abort(400, '还没有选 AI，请到“设置”里选'); t = time.time()
-        for n, i in enumerate(I): store.put(i, status='wait', mode='all', note='', sort=t + n * 1e-4)
+        for n, i in enumerate(I): store.put(i, status='wait' if store.one('select 1 from files where paper=?', i) else 'seek', mode='all', note='', sort=t + n * 1e-4)          # brought in from elsewhere: the files have to be found first
         store.run(f"update batches set done=0 where id in (select batch from papers where id in ({','.join(map(str, I))}))"); Q.wake.set(); return jsonify(n=len(I))
     elif act == 'rename' and k: store.run('update batches set name=? where id=?', str(b.get('name', '')).strip()[:120] or '清单', k)
     elif act == 'delete' and k:
@@ -208,7 +220,7 @@ def paper_report(i):
     for r in R:
         r['contact'] = json.loads(r['contact'] or '{}'); t = next((t for t in T if t['id'] == r['target'] or t['kind'] == r['kind'] == 'journal'), None)
         if t and r['status'] in ('draft', 'fail', 'writing') and t['contact'] and t['contact'] != r['contact']: r['contact'] = t['contact']; r['target'] = t['id']; store.run('update reports set contact=?, target=? where id=?', json.dumps(t['contact'], ensure_ascii=False), t['id'], r['id'])      # the directory may have been corrected since
-        r['stale'] = r['status'] == 'draft' and set(json.loads(r['findings'] or '[]')) != set(report.chosen(i)); d = report.folder(dict(r, paper=i)); r['folder'] = d if os.path.isdir(d) else ''
+        r['stale'] = r['status'] == 'draft' and set(json.loads(r['findings'] or '[]')) != set(report.chosen(i)); d = report.folder(dict(r, paper=i)); r['folder'] = d if os.path.isdir(d) else ''; report.named(r)
     m = json.loads(p['meta'] or '{}'); return jsonify(targets=T, funds=money, thanks=thanks, reports=R, confirmed=len(now), blocked=kinds.blocked(p), read=bool(m.get('read')), lack=p['lack'], retracted=bool(m.get('retracted')), corrected=bool(m.get('corrected')))
 @app.post('/api/paper/<int:i>/report')
 def paper_write(i):
@@ -220,7 +232,9 @@ def report_act(k, act):
     r = store.one('select * from reports where id=?', k) or abort(404); b = request.get_json(silent=True) or {}
     if act == 'delete': store.run('delete from reports where id=?', k); return jsonify(ok=1)
     if act == 'pack':
-        b.get('checked') or abort(400, '先勾选“我已经打开原文件核对过”'); m = re.search(r'【[^】]*】', r['subject'] + r['body']); m and r['kind'] != 'pubpeer' and abort(400, f'信里还有没填的地方：{m[0]}'); set(json.loads(r['findings'])) == set(report.chosen(r['paper'])) or abort(400, '写完信以后结论又改过，请重写这封'); return jsonify(**report.pack(k))
+        b.get('checked') or abort(400, '先勾选“我已经打开原文件核对过”'); m = re.search(r'【[^】]*】', r['subject'] + r['body']); m and r['kind'] != 'pubpeer' and abort(400, f'信里还有没填的地方：{m[0]}'); set(json.loads(r['findings'])) == set(report.chosen(r['paper'])) or abort(400, '写完信以后结论又改过，请重写这封'); 
+        try: return jsonify(**report.pack(k))
+        except translate.Untranslated as e: abort(400, str(e))
     if act == 'mail': f = os.path.join(report.folder(r), lang.T('邮件草稿.eml')); os.path.exists(f) or abort(400, '先准备附件'); os.startfile(f); return jsonify(ok=1)
     abort(404)
 @app.get('/api/contacts')
@@ -246,7 +260,7 @@ def helper():
 tail = lambda k: '…' + k[-4:] if k else ''
 @app.get('/api/settings')
 def settings():
-    s = store.get('api') or {}; k = store.open_key(s.pop('key', '')) if s.get('key') else ''; return jsonify(lang='en' if lang.EN[0] else 'zh', version=VERSION, site=SITE, lang_set=store.get('lang', 'auto'), lang_sys=system(), helper=store.paper(0)['usage'], engine=store.get('engine', ''), api=s, key=('…' + k[-4:]) if k else '', claude_model=store.get('claude_model', ''), codex_model=store.get('codex_model', ''), claude_effort=store.get('claude_effort', ''), codex_effort=store.get('codex_effort', ''), offered={n: runner.offered(n) for n in ('claude', 'codex')}, checks=runner.checks(), parallel=store.get('parallel', 4), parallel_ai=store.get('parallel_ai', 6), limit=store.get('limit', 300), minutes=store.get('minutes', 60), auto_letters=store.get('auto_letters', False), repos=store.get('repos', True), browser=store.get('browser', False), autoreport=store.get('autoreport', True), sign=store.get('sign', ''), oa_key=tail(refs.KEYS.get('oa')), cr_key=tail(refs.KEYS.get('cr')), cr_mail=store.get('cr_mail', ''), news_on=store.get('news_on', True), bad_keys=sorted(refs.KEYS.get('bad') or ()), data=runner.BASE['data'], mcp=runner.BASE['url'])
+    s = store.get('api') or {}; k = store.open_key(s.pop('key', '')) if s.get('key') else ''; return jsonify(lang='en' if lang.EN[0] else 'zh', version=VERSION, site=SITE, lang_set=store.get('lang', 'auto'), lang_sys=system(), helper=store.paper(0)['usage'], engine=store.get('engine', ''), api=s, key=('…' + k[-4:]) if k else '', claude_model=store.get('claude_model', ''), codex_model=store.get('codex_model', ''), claude_effort=store.get('claude_effort', ''), codex_effort=store.get('codex_effort', ''), offered={n: runner.offered(n) for n in ('claude', 'codex')}, checks=runner.checks(), parallel=store.get('parallel', 4), parallel_ai=store.get('parallel_ai', 6), limit=store.get('limit', 300), minutes=store.get('minutes', 30), gpu=store.get('gpu', True), card=runner.card_state(), auto_letters=store.get('auto_letters', False), repos=store.get('repos', True), browser=store.get('browser', False), autoreport=store.get('autoreport', True), sign=store.get('sign', ''), oa_key=tail(refs.KEYS.get('oa')), cr_key=tail(refs.KEYS.get('cr')), cr_mail=store.get('cr_mail', ''), news_on=store.get('news_on', True), bad_keys=sorted(refs.KEYS.get('bad') or ()), data=runner.BASE['data'], mcp=runner.BASE['url'])
 @app.post('/api/news')
 def ask_news():
     try: n = news.look()
@@ -259,6 +273,7 @@ def save():
     b = request.get_json(); b.get('engine', '') in ('', 'claude', 'codex', 'api') or abort(400, '没有这个 AI')
     for n in ('claude', 'codex'):                                                    # these become options of a program: nothing else may get in
         m = b.get(n + '_model') or ''; e = b.get(n + '_effort') or ''; isinstance(m, str) and re.fullmatch(r'([A-Za-z0-9][\w.:/\[\]-]{0,120})?', m) or abort(400, '模型名写法不对'); e in ('', *runner.EFFORT) or abort(400, '没有这一档推理强度')
+    'gpu' in b and bool(b['gpu']) != store.get('gpu', True) and (store.set_('gpu', bool(b['gpu'])), runner.MATCH.renew())
     [store.set_(k, b[k]) for k in ('engine', 'claude_model', 'codex_model', 'claude_effort', 'codex_effort', 'auto_letters', 'repos', 'autoreport', 'browser', 'news_on', 'news_skip') if k in b]; 'checks' in b and (store.set_('checks', [c for c in runner.CHECKS if c in b['checks']]), store.set_('checks_known', runner.CHECKS)); 'sign' in b and store.set_('sign', str(b['sign'])[:200]); b.get('lang') in ('auto', 'zh', 'en') and (store.set_('lang', b['lang']), book.relang(wanted() == 'en')); [store.set_(k, max(lo, min(hi, int(b[k])))) for k, lo, hi in (('parallel', 1, 8), ('parallel_ai', 1, 12), ('limit', 10, 5000), ('minutes', 0, 6000)) if str(b.get(k, '')).isdigit()]; Q.wake.set()
     for k in ('oa_key', 'cr_key'):
         if k in b: v = str(b[k]).strip(); store.set_(k, store.lock_key(v) if v else '')
@@ -267,6 +282,18 @@ def save():
     {'oa_key', 'cr_key', 'cr_mail'} & set(b) and runner.keys()
     if 'api' in b: s = {**(store.get('api') or {}), **{k: b['api'][k] for k in ('protocol', 'base', 'model', 'vision', 'name') if k in b['api']}}; b['api'].get('key') and s.update(key=store.lock_key(b['api']['key'].strip())); store.set_('api', s)
     return jsonify(ok=1)
+@app.get('/api/card')
+def card(): return jsonify(runner.card_state())
+@app.post('/api/card')
+def card_do():
+    """The library for the graphics card: do = install, stop or remove."""
+    d = request.get_json().get('do'); c = runner.card_state()
+    if d == 'stop': runner.gpu.S['stop'] = True
+    elif c['job']['busy']: abort(409, '正在装显卡组件，等它装完')
+    elif d == 'install': c['cannot'] and abort(400, '这台电脑用不了显卡组件'); runner.card_install()
+    elif d == 'remove': runner.card_remove() or abort(409, '正在用显卡比对，等这一批比完再删')
+    else: abort(400)
+    return jsonify(runner.card_state())
 @app.post('/api/edge')
 def edge_open():
     """Open the separate browser window, so that the user can sign in to the library in it."""
@@ -339,6 +366,21 @@ def export():
     b = request.get_json(); k = int(b.get('batch') or 0); ids = [int(x) for x in b.get('ids') or []] or [p['id'] for p in store.rows('select id from papers where id>0' + (' and batch=?' if k > 0 else ' and batch=0' if k < 0 else '') + ' order by id', *([k] if k > 0 else []))]; P = summary.choose(ids, b.get('only'), [l for l in b.get('levels') or summary.LV if l in summary.LV])
     if b.get('dry'): return jsonify(papers=len(P), findings=sum(len(p['findings']) for p in P), open=sum(not f['mine'] for p in P for f in p['findings']))
     P or abort(400, '没有符合条件的结论'); return jsonify(**summary.export(P, b.get('parts') or ['html', 'xlsx']))
+@app.post('/api/pack')
+def pack_write():
+    """Checked papers into one file, for another RawCheck."""
+    from rawcheck.reports import pack; b = request.get_json()
+    try: return jsonify(**pack.write(str(b['path']), int(b.get('batch') or 0), b.get('files') or 'odd'))
+    except (ValueError, OSError) as e: abort(400, str(e))
+@app.post('/api/free')
+def free_files():
+    from rawcheck.reports import pack; b = request.get_json(); return jsonify(**pack.free(int(b.get('batch') or 0), bool(b.get('go'))))
+@app.post('/api/merge')
+def pack_read():
+    """Papers that another RawCheck has checked. What is known here is never overwritten, unless the user asks for it."""
+    from rawcheck.reports import pack; b = request.get_json()
+    try: return jsonify(**pack.read(str(b['path']), bool(b.get('replace')), bool(b.get('dry'))))
+    except (ValueError, OSError) as e: abort(400, str(e))
 @app.get('/api/post/<int:i>')
 def post_draft(i): store.paper(i) or abort(404); return jsonify(**posts.draft(i))
 @app.post('/api/post/<int:i>')
@@ -388,7 +430,7 @@ def count(): n = {r['status']: r['n'] for r in store.rows('select status, count(
 def window():
     """What a click on the icon does: the window that is open, or a new one"""
     if os.environ.get('WB_NOSHOW'): SHOWN.append(time.time()); return
-    tray.front() or show(f'{runner.BASE["url"]}/?k={TOKEN}')
+    tray and tray.front() or show(f'{runner.BASE["url"]}/?k={TOKEN}')
 SHOWN = []
 def leave():
     TRAY and TRAY[0].remove(); store.PATH and Q.close()
@@ -415,7 +457,7 @@ def main():
             time.sleep(5); edge.E.rest()
             if time.time() - BEAT[0] > (900 if os.environ.get('WB_CLI') else 180) and not Q.busy() and not intake.DESK.due and not os.environ.get('WB_NOSHOW'): leave()          # window closed and nothing left to do
     threading.Thread(target=watch, daemon=True).start()
-    if not os.environ.get('WB_NOSHOW') or os.environ.get('WB_TRAY'): TRAY.append(tray.Tray(count, window, lambda p: (store.set_('paused', p), Q.wake.set()), leave)); TRAY[0].start()
+    if tray and (not os.environ.get('WB_NOSHOW') or os.environ.get('WB_TRAY')): TRAY.append(tray.Tray(count, window, lambda p: (store.set_('paused', p), Q.wake.set()), leave)); TRAY[0].start()
     u = f'{runner.BASE["url"]}/?k={TOKEN}'
     if os.environ.get('WB_NOSHOW'): print(u, flush=True)
     elif not os.environ.get('WB_CLI'): threading.Timer(.8, show, (u,)).start()

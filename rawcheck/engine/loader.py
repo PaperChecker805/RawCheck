@@ -25,8 +25,10 @@ def unpack(p, out, depth=0):
         with tarfile.open(p) as t: t.extractall(out, filter='data')
     elif e == 'gz':
         with gzip.open(p) as a, open(os.path.join(out, os.path.basename(p)[:-3]), 'wb') as b: shutil.copyfileobj(a, b)
-    else:                                                                            # rar and 7z: tar.exe that comes with Windows 10 and later reads both
-        r = subprocess.run([os.path.join(os.environ.get('SystemRoot', r'C:\Windows'), 'System32', 'tar.exe'), '-xf', p, '-C', out], capture_output=True, creationflags=0x08000000 if sys.platform == 'win32' else 0)
+    else:                                                                            # rar and 7z: tar.exe that comes with Windows 10 and later reads both; elsewhere the same program is called bsdtar
+        t = os.path.join(os.environ.get('SystemRoot', r'C:\Windows'), 'System32', 'tar.exe') if sys.platform == 'win32' else shutil.which('bsdtar')
+        if not t: raise ValueError('rar 和 7z 要先装 bsdtar（libarchive-tools）才能打开')
+        r = subprocess.run([t, '-xf', p, '-C', out], capture_output=True, creationflags=0x08000000 if sys.platform == 'win32' else 0)
         if r.returncode: raise ValueError('压缩包打不开')
     L = []
     for d, _, fs in os.walk(out):

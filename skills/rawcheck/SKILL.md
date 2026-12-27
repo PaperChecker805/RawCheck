@@ -35,6 +35,12 @@ For `finish`: `{"summary": "...", "verdict": "findings"}`, or `"nothing found"`,
 
 7. Tell the user what you found, with file, sheet and cells, and point them to the window, where they see the charts and confirm or rule out each finding (`rawcheck open <paper>` brings it to this paper). `rawcheck export <paper>` writes a web page with the findings and charts to keep or pass on.
 
+## A whole list of papers
+
+Never write your own loop, downloader or checks for a list: the results would not be comparable with those of the window. `rawcheck batch list.txt` (one DOI per line, or an exported reference list) puts it into the same queue as the window. The default, `--mode base`, finds the files and compares the numbers. `rawcheck wait <batch> --minutes 9` reports how far it is and ends with code 2 while there is more to do; call it again. Papers with status `basic` have unusual numbers that nobody has judged yet: investigate them one by one with the steps above, when the user wants that. `rawcheck pack result.zip` and `rawcheck merge result.zip` carry the results to another computer; run `merge` with `--dry` first.
+
+`rawcheck gpu` says whether an NVIDIA card can speed up the search for random numbers in a long list. `rawcheck gpu install` downloads 713 MB for it, so ask the user first. The results are the same without it.
+
 ## When the user wants to post about a paper
 
 Only findings the user has confirmed in the window can be used, and the user posts, not you.
