@@ -49,7 +49,7 @@
 
 ## 窗口版
 
-1. **[下载 RawCheck-1.1.0.exe](https://github.com/PaperChecker805/RawCheck/releases/download/v1.1.0/RawCheck-1.1.0.exe)**，双击打开，不用安装。
+1. **[下载 RawCheck-1.1.1.exe](https://github.com/PaperChecker805/RawCheck/releases/download/v1.1.1/RawCheck-1.1.1.exe)**，双击打开，不用安装。
 2. 在“设置”里**选谁来查**：电脑上的 Claude Code 或 Codex，或者填任何一家的 API key。
 3. **加论文**：贴上 DOI、网址或标题，RawCheck 会自动去找正文、补充材料和源数据。也可以把自己的文件拖进来。
 4. **逐条核对**，再导出成网页、PDF 或 Excel。想发帖，点“更多”里的“做发帖图”，确认过的疑点会做成一组图，配好文案。

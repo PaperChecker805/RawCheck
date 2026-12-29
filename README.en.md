@@ -49,7 +49,7 @@ You can have both. They share the same papers and findings: what an AI finds fro
 
 ## Desktop app
 
-1. **[Download RawCheck-1.1.0.exe](https://github.com/PaperChecker805/RawCheck/releases/download/v1.1.0/RawCheck-1.1.0.exe)** and open it. There is nothing to install.
+1. **[Download RawCheck-1.1.1.exe](https://github.com/PaperChecker805/RawCheck/releases/download/v1.1.1/RawCheck-1.1.1.exe)** and open it. There is nothing to install.
 2. **Choose the investigator** in Settings: Claude Code or Codex on your computer, or an API key from any provider.
 3. **Add a paper**: paste its DOI, link or title and RawCheck finds the article, supplement and source data. Or drop in your own files.
 4. **Review the findings**, then export them as a web page, PDF or Excel sheet. For a post, “Pictures for a post” under “More” turns the findings you confirmed into a set of pictures with a text.
