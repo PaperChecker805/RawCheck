@@ -337,7 +337,7 @@ def local(pid, text, name):
                 i = m.get('item') or {}
                 if t == 'thread.started': store.put(pid, session=m['thread_id'])
                 elif t == 'item.completed' and i.get('type') == 'agent_message' and (i.get('text') or '').strip(): store.event(pid, 'say', i['text'].strip())
-                elif t == 'turn.completed': u = m.get('usage') or {}; q = store.paper(pid); x = json.loads(q['usage'] or '{}'); now = count(u); was = x.get('codex') or [0] * 4; was = was if x.get('codex_id') == q['session'] and now[1] >= was[1] else [0] * 4; store.spend(pid, *[max(0, a - b) for a, b in zip(now, was)]); store.put(pid, usage=json.dumps({**json.loads(store.paper(pid)['usage']), 'codex': now, 'codex_id': q['session']}))      # Codex reports the total of the whole session, not of this turn
+                elif t == 'turn.completed': bad = ''; u = m.get('usage') or {}; q = store.paper(pid); x = json.loads(q['usage'] or '{}'); now = count(u); was = x.get('codex') or [0] * 4; was = was if x.get('codex_id') == q['session'] and now[1] >= was[1] else [0] * 4; store.spend(pid, *[max(0, a - b) for a, b in zip(now, was)]); store.put(pid, usage=json.dumps({**json.loads(store.paper(pid)['usage']), 'codex': now, 'codex_id': q['session']}))      # Codex reports the total of the whole session, not of this turn. It also reports every lost connection as an error, even when it got through afterwards: a completed turn takes that back
                 elif t in ('turn.failed', 'error'): e = m.get('error') or m; bad = str(e.get('message') if isinstance(e, dict) else e)[:300]
         P.wait()
     finally:
@@ -450,6 +450,13 @@ class Queue:
             if r.bench: r.bench.close()
         elif pid in self.seek: self.stop.add(pid)
         else: store.put(pid, status='stop', step='')
+    def drop(self, I):
+        """Papers are deleted: nothing that was opened for them may stay in memory."""
+        for pid in I:
+            self.halt(pid)
+            with self.lock: b = self.idle.pop(pid, None); [MCP.pop(k) for k, v in list(MCP.items()) if v == pid]
+            b and b.close()
+        store.remove(I)
     def close(self):
         """The program ends: nothing it started may go on. What was being checked starts again next time."""
         MATCH.end(); self.bye = True                                                                # so that the papers are not marked as stopped or failed

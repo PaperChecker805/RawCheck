@@ -107,7 +107,7 @@ def act(i, act):
     elif act == 'read': m = json.loads(p['meta'] or '{}'); m['read'] = bool(b.get('yes')); store.put(i, meta=json.dumps(m, ensure_ascii=False)); report.auto(i)      # the user has read the article somewhere else
     elif act == 'hold': intake.DESK.decide(i, int(b.get('at', -1)), bool(b.get('yes')), str(b.get('kind', '')))
     elif act == 'rename': store.put(i, title=str(b.get('title', '')).strip()[:300] or p['title'])
-    elif act == 'delete': Q.halt(i); [store.run(f'delete from {t} where paper=?', i) for t in ('files', 'events', 'evidence', 'findings', 'reports')]; store.run('delete from papers where id=?', i)
+    elif act == 'delete': Q.drop([i])
     elif act == 'files': [store.run('insert into files(paper, path, name, size) values(?,?,?,?)', i, f['path'], f['name'], f.get('size', 0)) for f in b.get('files', []) if os.path.isfile(f['path'])]; kinds.update(i); runner.renew(i, [f['name'] for f in b.get('files', [])]); store.put(i, status='wait' if b.get('go', True) else 'stop', sort=time.time()); Q.wake.set()
     else: abort(404)
     return jsonify(ok=1)
@@ -143,7 +143,7 @@ def add():
     b = request.get_json(); out = []; mode = 'base' if b.get('mode') == 'base' else 'all'
     for g in b['papers']:
         F = [f for f in g.get('files', []) if os.path.isfile(f['path'])]; q = str(g.get('find') or '').strip()[:600]; d = refs.doi(q); q and g.update(doi=d or g.get('doi', '')); q and not F and g.update(title='' if d else q)
-        i = store.run('insert into papers(title, doi, link, added, status, sort, mode) values(?,?,?,?,?,?,?)', g.get('title') or d or (F and F[0]['name'].split('/')[-1]) or '未命名', g.get('doi', ''), g.get('extra', ''), time.time(), 'wait' if F and b.get('go', True) else 'stop' if F else 'seek' if q else 'empty', 0 if b.get('first') else time.time(), mode); store.put(i, meta=json.dumps(dict(fill=bool(g.get('fill')), web=True, **({'raw': q} if q and not d else {})), ensure_ascii=False)); [store.run('insert into files(paper, path, name, size) values(?,?,?,?)', i, f['path'], f['name'], f.get('size', 0)) for f in F]; F and kinds.update(i); out.append(i)
+        i = store.add_paper(title=g.get('title') or d or (F and F[0]['name'].split('/')[-1]) or '未命名', doi=g.get('doi', ''), link=g.get('extra', ''), added=time.time(), status='wait' if F and b.get('go', True) else 'stop' if F else 'seek' if q else 'empty', sort=0 if b.get('first') else time.time(), mode=mode); store.put(i, meta=json.dumps(dict(fill=bool(g.get('fill')), web=True, **({'raw': q} if q and not d else {})), ensure_ascii=False)); [store.run('insert into files(paper, path, name, size) values(?,?,?,?)', i, f['path'], f['name'], f.get('size', 0)) for f in F]; F and kinds.update(i); out.append(i)
     Q.wake.set(); return jsonify(ids=out)
 @app.post('/api/desk')
 def desk():
@@ -174,7 +174,7 @@ def parse():
 @app.post('/api/batch')
 def batch():
     b = request.get_json(); L = refs.merge([dict(refs.item(), **x) for x in b['items']]); L or abort(400, '清单是空的'); mode = b.get('mode') if b.get('mode') in ('sift', 'all', 'base') else 'all'; k = store.run('insert into batches(name, created, mode, source, sift) values(?,?,?,?,?)', str(b.get('name') or time.strftime('%m-%d 的清单'))[:120], time.time(), mode, str(b.get('source', ''))[:200], b['sift'] if b.get('sift') in ('强', '强中') else '强中'); t = time.time()
-    for n, x in enumerate(L): store.run('insert into papers(title, doi, added, status, sort, batch, journal, year, mode, meta) values(?,?,?,?,?,?,?,?,?,?)', x['title'] or x['raw'][:200] or x['doi'], x['doi'], t, 'seek', t + n * 1e-4, k, x['journal'], x['year'], mode, json.dumps(dict(raw=x['raw'], authors=x['authors'][:8]), ensure_ascii=False))
+    for n, x in enumerate(L): store.add_paper(title=x['title'] or x['raw'][:200] or x['doi'], doi=x['doi'], added=t, status='seek', sort=t + n * 1e-4, batch=k, journal=x['journal'], year=x['year'], mode=mode, meta=json.dumps(dict(raw=x['raw'], authors=x['authors'][:8]), ensure_ascii=False))
     Q.wake.set(); return jsonify(id=k, papers=len(L))
 @app.get('/api/over/<int:k>')
 def over(k):
@@ -207,8 +207,7 @@ def over_act(k, act):
         store.run(f"update batches set done=0 where id in (select batch from papers where id in ({','.join(map(str, I))}))"); Q.wake.set(); return jsonify(n=len(I))
     elif act == 'rename' and k: store.run('update batches set name=? where id=?', str(b.get('name', '')).strip()[:120] or '清单', k)
     elif act == 'delete' and k:
-        for p in store.rows('select id from papers where batch=?', k): Q.halt(p['id']); [store.run(f'delete from {t} where paper=?', p['id']) for t in ('files', 'events', 'evidence', 'findings', 'reports')]
-        store.run('delete from papers where batch=?', k); store.run('delete from batches where id=?', k)
+        Q.drop([p['id'] for p in store.rows('select id from papers where batch=?', k)]); store.run('delete from batches where id=?', k)
     else: abort(404)
     k and store.run('update batches set done=0 where id=?', k) if act == 'retry' else None; Q.wake.set(); return jsonify(ok=1)
 

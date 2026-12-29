@@ -204,7 +204,7 @@ def read(path, replace=False, dry=False):
                                     if k is None:
                                         s = f'merged {m.get("library")} {b["id"]}'; x = c.execute('select id from batches where source=?', (s,)).fetchone()          # a later file from the same computer goes on with the same list
                                         k = mine[b['id']] = x[0] if x else insert(c, 'batches', fit('batches', {**{a: v for a, v in b.items() if a != 'id'}, 'created': time.time(), 'done': time.time(), 'source': s, 'report': ''}))
-                                at = time.time(); i = insert(c, 'papers', dict(row, batch=k, added=at, sort=at, mode=p['mode']))
+                                at = time.time(); i = insert(c, 'papers', dict(row, id=store.new_id(c), batch=k, added=at, sort=at, mode=p['mode']))
                             else:
                                 for k in ('evidence', 'files'): c.execute(f'delete from {k} where paper=?', (i,))
                                 c.execute(f'update papers set {", ".join(k + "=?" for k in row)} where id=?', [*row.values(), i])

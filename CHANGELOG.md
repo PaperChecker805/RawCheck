@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- 修正：用 Codex 查时，中途断线但后来重新连上、已经查完的论文，会被说成“没有跑完：Reconnecting... 5/5”，并标成没查成
+- 修正：删掉刚查完的论文再加一篇，新的那篇有时读到的还是旧论文的文件
+
+- Fixed: with Codex, a paper whose check lost the connection, reconnected and finished was still reported as "did not finish: Reconnecting... 5/5" and marked as failed
+- Fixed: after a paper that had just been checked was deleted, the next paper added sometimes read the files of the deleted one
+
 ## 1.1.0 - 2026-12-27
 
 - 可以用英伟达显卡比对随机数，查长清单省约四成时间，结果不变。在“设置 → 批量和下载”里点一下就能装上组件（下载约 713 MB），命令行版是 `rawcheck gpu install`；没有显卡或出错时自动用处理器

@@ -31,6 +31,21 @@ def db():
 REV = [int(time.time() * 1000)]
 def run(q, *a):
     with _lock: c = db(); r = c.execute(q, a); c.commit(); REV[0] += 1; return r.lastrowid
+def new_id(c=None):
+    """A number that no paper has had before. SQLite would give the number of a deleted paper to the next one, and what still runs or lies around for the old paper would end up in the new one."""
+    return (c or db()).execute("select 1 + max(0, coalesce((select max(id) from papers), 0), coalesce((select max(paper) from events), 0), coalesce((select max(paper) from evidence), 0), coalesce((select cast(value as integer) from settings where key='last_paper'), 0))").fetchone()[0]
+def add_paper(**k):
+    with _lock: k = dict(id=new_id(), **k); return run(f'insert into papers({", ".join(k)}) values({", ".join("?" * len(k))})', *k.values())
+def remove(I):
+    """Deletes papers with everything that belongs to them, and remembers the highest number that was in use."""
+    if not I: return
+    with _lock:
+        n = new_id() - 1; J = [(i,) for i in I]
+        with db() as c:                                                                 # all of it or nothing
+            c.execute("insert or replace into settings values('last_paper', ?)", (str(n),))
+            for t in ('files', 'events', 'evidence', 'findings', 'reports'): c.executemany(f'delete from {t} where paper=?', J)
+            c.executemany('delete from papers where id=?', J)
+        REV[0] += 1
 def rows(q, *a): return [dict(r) for r in db().execute(q, a).fetchall()]
 def one(q, *a): r = db().execute(q, a).fetchone(); return dict(r) if r else None
 def paper(i): return one('select * from papers where id=?', i)
